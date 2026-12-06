@@ -56,18 +56,20 @@ jobs:
             echo "No keystore secret set - skipping signing. The test APK is still available."
             exit 0
           fi
-          echo "$KEYSTORE_BASE64" | base64 -d > upload.keystore
+          [ -f upload.keystore ] || echo "$KEYSTORE_BASE64" | tr -d " \r\n" | base64 -d > upload.keystore
           AAB=$(ls android/app/build/outputs/bundle/release/*.aab)
           jarsigner -keystore upload.keystore -storepass "$KEYSTORE_PASSWORD" "$AAB" "$KEY_ALIAS"
           cp "$AAB" tank-eat-tank-signed.aab
           rm upload.keystore
 
-      - uses: actions/upload-artifact@v4
+      - if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: test-apk
           path: android/app/build/outputs/apk/debug/*.apk
 
-      - uses: actions/upload-artifact@v4
+      - if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: play-store-bundle
           path: tank-eat-tank-signed.aab
