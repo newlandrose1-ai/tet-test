@@ -22,9 +22,9 @@ jobs:
 
       - name: Install and build the game
         run: |
-          npm install
-          npm install @capacitor/core @capacitor/android
-          npm install -D @capacitor/cli
+          npm install --legacy-peer-deps
+          npm install --legacy-peer-deps @capacitor/core @capacitor/android
+          npm install --legacy-peer-deps -D @capacitor/cli
           npm run build:android
 
       - name: Create Android project
