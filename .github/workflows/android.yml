@@ -19,7 +19,6 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - uses: android-actions/setup-android@v3
 
       - name: Install and build the game
         run: |
@@ -43,6 +42,7 @@ jobs:
       - name: Build test APK and release bundle
         working-directory: android
         run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           chmod +x gradlew
           ./gradlew assembleDebug bundleRelease
 
