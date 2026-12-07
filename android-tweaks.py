@@ -47,3 +47,8 @@ public class MainActivity extends BridgeActivity {{
 """
 open(path, "w").write(java)
 print("Fullscreen tweak applied to", path)
+vg = "android/variables.gradle"
+vsrc = open(vg).read()
+vsrc = re.sub(r"minSdkVersion\s*=\s*\d+", "minSdkVersion = 24", vsrc)
+open(vg, "w").write(vsrc)
+print("minSdk set to 24")
