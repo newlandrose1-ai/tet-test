@@ -33,6 +33,8 @@ jobs:
           npx cap sync android
           python3 android-tweaks.py
           sed -i -E "s/minSdkVersion = [0-9]+/minSdkVersion = 24/" android/variables.gradle
+          sed -i -E "s/(targetSdkVersion|compileSdkVersion) = [0-9]+/\1 = 36/" android/variables.gradle
+          echo "android.suppressUnsupportedCompileSdk=36" >> android/gradle.properties
           # Bump the version number on every run (Play needs it to go up each upload)
           F=$(ls android/app/build.gradle*)
           sed -i -E "s/versionCode[ =]+[0-9]+/versionCode ${{ github.run_number }}/" "$F"
