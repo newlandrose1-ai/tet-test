@@ -8,6 +8,9 @@ import { PowerWeaponType, GadgetType } from './types';
 // edit this file ONLY. Game logic never contains styling.
 // =====================================================
 
+export const THORN_DAMAGE_MULTIPLIER = 3;
+export const THORN_Q_LOCK_ON_TIME_SEC = 0.5;
+
 export interface EntityVisual {
   type: 'circle' | 'tank' | 'sprite';
   fillColor: string;
@@ -5503,7 +5506,7 @@ export const RIG_IDENTITIES: Record<RigId, RigIdentity> = {
       ...NEUTRAL_RIG_MODS,
       hpMult: 1.0,
       speedMult: 1.06,
-      damageMult: 1.0,
+      damageMult: THORN_DAMAGE_MULTIPLIER,
       thorn: {
         // Combined primary — bullet-hell spray
         primaryFireRateHz: 9.0,
@@ -5519,7 +5522,7 @@ export const RIG_IDENTITIES: Record<RigId, RigIdentity> = {
         // Rail Rose Salvo (Q)
         railTargetsMax: 10,
         railPaintRange: 560,
-        railLockSec: 1.5,
+        railLockSec: THORN_Q_LOCK_ON_TIME_SEC,
         railRocketSpeed: 2200,
         railRocketDamage: 300,       // balance pass ×2 (was 150)
         railSplashRadius: 95,

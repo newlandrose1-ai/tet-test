@@ -811,7 +811,7 @@ export class GameEngine {
   private wfPingWallHit: Map<number, number> = new Map(); // wall id → gameTime of next allowed touch
   private wfSnapFx: number = 0;              // 1 → 0 detach/reattach flash
   private wfRocketT: number = 0;             // passive mini-rocket cadence
-  private wfRockets: { x: number; y: number; vx: number; vy: number; life: number; tgt: number; alive: boolean }[] = [];
+  private wfRockets: { x: number; y: number; vx: number; vy: number; life: number; tgt: number; alive: boolean; damageMult: number }[] = [];
   // ===== FROST (PIT expansion) — SMG, flare paint, WHITEOUT =====
   private frSmgT: number = 0;
   private frFlareAmmo: number = -1;          // -1 = fill on first update
@@ -13262,6 +13262,8 @@ export class GameEngine {
     this.fireWulfRound(m, 0);
   }
 
+  private static readonly WULF_AURA_DART_FIRE_RATE_BONUS = 0.5;
+  private static readonly WULF_AURA_DART_DAMAGE_BONUS = 0.1;
   private static readonly WULF_BURST_ROUNDS = 3;
   private static readonly WULF_BURST_GAP = 0.055;
   private _wfBurstLeft = 0;
@@ -13350,7 +13352,10 @@ export class GameEngine {
   /** Passive silent mini-rockets: one every rocketIntervalSec at the nearest visible foe in range. No noise, no SFX. */
   private updateWulfRockets(dt: number, m: NonNullable<typeof this.rigMods.wulf>) {
     const p = this.player;
-    if (this.wfRocketT > 0) this.wfRocketT -= dt;
+    if (this.wfRocketT > 0) {
+      const fireRateMult = this.wfInAura ? 1 + GameEngine.WULF_AURA_DART_FIRE_RATE_BONUS : 1;
+      this.wfRocketT -= dt * fireRateMult;
+    }
     if (p.alive && this.wfRocketT <= 0) {
       let best: Enemy | null = null, bd = m.rocketRange * m.rocketRange;
       for (const e of this.enemies) {
@@ -13367,6 +13372,7 @@ export class GameEngine {
           x: p.x + Math.cos(a) * p.radius * 0.6, y: p.y + Math.sin(a) * p.radius * 0.6,
           vx: Math.cos(a) * m.rocketSpeed * 0.5, vy: Math.sin(a) * m.rocketSpeed * 0.5,
           life: m.rocketLifeSec, tgt: best.id, alive: true,
+          damageMult: this.wfInAura ? 1 + GameEngine.WULF_AURA_DART_DAMAGE_BONUS : 1,
         });
       }
     }
@@ -13399,7 +13405,7 @@ export class GameEngine {
         if (!e.alive) continue;
         const dx = e.x - r.x, dy = e.y - r.y, rr = (e.radius || 0) + 6;
         if (dx * dx + dy * dy > rr * rr) continue;
-        const dmg = this.weaponDamage(m.rocketDamage);
+        const dmg = this.weaponDamage(m.rocketDamage * r.damageMult);
         this.applyEnemyDamage(e, dmg);
         e.hitFlashTimer = GC.HIT_FLASH_DURATION;
         this.spawnDamageNumber(e.x, e.y - e.radius, Math.round(dmg), false, false);
