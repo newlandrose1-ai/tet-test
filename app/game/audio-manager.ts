@@ -1252,6 +1252,76 @@ export class AudioManager {
     this.clang(t + 0.17, 1500, 0.04, 0.016);
   }
 
+  /** SARGE — compact, hard Slug-Buck report with a bright buckshot crack. */
+  playSargeSlugBuck() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    this.thump(t, 145, 48, 0.12, 0.34);
+    this.noiseVoice(t, 0.085, 0.28, 'bandpass', 2600, 620, 1.1);
+    this.clang(t + 0.006, 940, 0.055, 0.035);
+  }
+
+  /** SARGE — heavy pump-action discharge and metallic receiver kick. */
+  playSargePumpBlast() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    this.thump(t, 110, 32, 0.22, 0.62);
+    this.noiseVoice(t, 0.14, 0.38, 'lowpass', 1800, 250, 0.8, null, true);
+    this.noiseVoice(t + 0.045, 0.07, 0.22, 'bandpass', 3400, 1600, 1.5);
+    this.clang(t + 0.02, 220, 0.11, 0.08);
+    this.haptic(24);
+  }
+
+  playSargeIncendiaryShot() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    this.thump(t, 125, 44, 0.1, 0.28);
+    this.noiseVoice(t, 0.08, 0.24, 'bandpass', 3200, 1400, 1.2);
+    this.noiseVoice(t + 0.035, 0.12, 0.12, 'highpass', 2600, 4200, 0.8);
+  }
+
+  playSargeBarrageStart() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    this.thump(t, 88, 36, 0.28, 0.45);
+    this.clang(t + 0.05, 420, 0.16, 0.05);
+    this.noiseVoice(t + 0.04, 0.24, 0.18, 'bandpass', 1800, 900, 1.2);
+  }
+
+  playMastodonCannon(side: -1 | 1, rapid: boolean) {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const root = side < 0 ? 76 : 91;
+    this.thump(t, root, root * 0.42, rapid ? 0.11 : 0.16, rapid ? 0.31 : 0.42);
+    this.noiseVoice(t, 0.075, 0.25, 'lowpass', 1200, 250, 0.9);
+    this.clang(t + 0.006, side < 0 ? 205 : 246, 0.07, 0.035);
+  }
+
+  playMastodonShotgun() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    this.thump(t, 82, 24, 0.28, 0.72);
+    this.noiseVoice(t, 0.16, 0.32, 'lowpass', 1500, 180, 0.8, null, true);
+    this.noiseVoice(t + 0.015, 0.13, 0.2, 'bandpass', 2800, 700, 1.4);
+    this.clang(t + 0.025, 175, 0.16, 0.07);
+    this.haptic(28);
+  }
+
+  playWarDrumsStart() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    this.thump(t, 58, 26, 0.48, 0.72);
+    this.noiseVoice(t, 0.3, 0.22, 'lowpass', 800, 100, 0.6, null, true);
+    this.clang(t + 0.12, 350, 0.12, 0.055);
+  }
+
+  playWarDrumBeat() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    this.thump(t, 62, 32, 0.24, 0.38);
+    this.clang(t + 0.035, 140, 0.11, 0.035);
+  }
+
   /** WULF — suppressed report. Muffled thup + cycling bolt; no crack, no wall
    *  report, no reverb send. heavy=true is the scoped cannon, false the shotgun. */
   playSuppressed(heavy: boolean) {

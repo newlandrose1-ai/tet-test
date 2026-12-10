@@ -41,6 +41,8 @@ function defaultProfile(): PlayerProfile {
     equippedGadget: GadgetType.DRIFT,
     // Rig identity — none chosen (neutral balance) until armed.
     equippedRig: null,
+    // Bundle ownership is reconciled from Google Play on every native app start.
+    paidRigBundleOwned: false,
     // Rig unlocks (RIG_UNLOCKS) — only the base rigs on a fresh profile; counters at zero.
     unlockedRigs: [],
     rigStats: defaultRigStats(),
@@ -120,7 +122,7 @@ function parseRigStats(parsed: any): Record<string, number> {
 }
 
 const VALID_BITE_DOCTRINES = ['SABRE', 'TIGER', 'SHARK', 'CROC'];
-const VALID_RIGS = ['BLUE', 'YELLOW', 'RED', 'BLACK', 'PACKHUNTER', 'REVENANT', 'BEHEMOTH', 'DEATHBLOSSOM', 'THORN', 'TEMPEST', 'JACKAL', 'HYDRA', 'MONSOON', 'TYPHON', 'WULF', 'FROST', 'BASELINE', 'SCRAPHEAP', 'BRUISER'];
+const VALID_RIGS = ['BLUE', 'YELLOW', 'RED', 'BLACK', 'PACKHUNTER', 'REVENANT', 'BEHEMOTH', 'DEATHBLOSSOM', 'THORN', 'TEMPEST', 'JACKAL', 'HYDRA', 'MONSOON', 'TYPHON', 'WULF', 'FROST', 'BASELINE', 'SCRAPHEAP', 'BRUISER', 'SARGE', 'MASTODON'];
 
 export function loadProfile(): PlayerProfile {
   try {
@@ -197,6 +199,9 @@ export function loadProfile(): PlayerProfile {
       equippedRig: VALID_RIGS.includes(parsed.equippedRig)
         ? parsed.equippedRig
         : def.equippedRig,
+      // Never restore paid access from a client-editable localStorage value.
+      // Native purchase ownership is reconciled with Google Play at startup.
+      paidRigBundleOwned: false,
       unlockedRigs: Array.isArray(parsed.unlockedRigs)
         ? parsed.unlockedRigs.filter((r: any) => VALID_RIGS.includes(r))
         : def.unlockedRigs,
@@ -299,7 +304,10 @@ export function investApexSpec(
 
 export function saveProfile(profile: PlayerProfile): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+    // Google Play owns the entitlement; do not serialize even the live in-memory
+    // mirror into the user-editable profile save.
+    const { paidRigBundleOwned: _runtimeOnly, ...persistedProfile } = profile;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(persistedProfile));
   } catch {
     // Storage full or unavailable — silently fail
   }

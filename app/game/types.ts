@@ -276,6 +276,11 @@ export interface OilPuddle {
   life: number;
   maxLife: number;
   igniteAnim: number;   // 0->1 spread-in animation
+  /** Sarge's orange ground-fire zones; boss oil leaves these fields unset. */
+  ownerRig?: 'SARGE';
+  damagePerTick?: number;
+  tickSec?: number;
+  tickTimer?: number;
 }
 
 // ===== UMBRA — final boss (predator-mask, 5-phase) =====
@@ -752,6 +757,11 @@ export interface Player extends Entity {
   dashTimer: number;
   dashCooldownTimer: number;
   isDashing: boolean;
+  /** Runtime-only visual cues driven by the selected paid rig's active ability. */
+  sargeTurretsActive?: boolean;
+  sargeTurretSide?: -1 | 1;
+  mastodonWarDrumsActive?: boolean;
+  mastodonStampedeActive?: boolean;
   dashDirX: number;
   dashDirY: number;
   iFrames: boolean;
@@ -1217,6 +1227,13 @@ export interface Bullet {
   isSkiffRound?: boolean;        // SKIFF gadget — suppressive fire bullet
   piercesWalls?: boolean;        // HYDRA heavy cannon — passes through ALL walls regardless of material/thickness
   isHydraHeavy?: boolean;        // HYDRA — a triple-heavy-cannon round (bright cyan armour+wall piercer)
+  isSargeShell?: boolean;        // SARGE — incendiary turret shell that leaves a damaging fire patch
+  isMastodonCannon?: boolean;    // MASTODON — alternating twin-cannon round
+  mastodonBarrelSide?: -1 | 1;   // MASTODON — which cannon fired (distinct pitch/visual)
+  falloffOriginX?: number;       // MASTODON — point-blank shotgun falloff origin
+  falloffOriginY?: number;
+  falloffRange?: number;
+  falloffMin?: number;
   homingStrength?: number;       // MONSOON — max turn rate (rad/s) toward nearby prey; 0/undefined = straight
   homingRange?: number;          // MONSOON — acquisition radius (px) for homing
   homingCone?: number;           // MONSOON — half-angle (rad) ahead of the round it will seek within
@@ -1576,6 +1593,8 @@ export interface PlayerProfile {
   /** RIG IDENTITY — Phase 2 Sandbox chassis axis ('BLUE'|'YELLOW'|'RED').
    *  Orthogonal to the bite doctrine. null = no rig (neutral balance). */
   equippedRig: string | null;
+  /** Live Google Play purchase state. Always reset false on profile load; reconciled from Play. */
+  paidRigBundleOwned: boolean;
   /** Rigs unlocked through RIG_UNLOCKS (asset-config). Base rigs are implicit, never listed. */
   unlockedRigs: string[];
   /** Persistent rig-unlock counters keyed by RigStatKey (totalKills, primaryKills, secondaryKills,

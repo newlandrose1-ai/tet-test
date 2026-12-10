@@ -4698,7 +4698,7 @@ export const CRUSH_TARGET_TYPES: string[] = ['BRUTE', 'INFILTRATOR', 'JENNIFER',
 // fireGrenade).
 // ============================================================
 
-export type RigId = 'BLUE' | 'YELLOW' | 'RED' | 'BLACK' | 'PACKHUNTER' | 'REVENANT' | 'BEHEMOTH' | 'DEATHBLOSSOM' | 'THORN' | 'TEMPEST' | 'JACKAL' | 'HYDRA' | 'MONSOON' | 'TYPHON' | 'WULF' | 'FROST' | 'BASELINE' | 'SCRAPHEAP' | 'BRUISER';
+export type RigId = 'BLUE' | 'YELLOW' | 'RED' | 'BLACK' | 'PACKHUNTER' | 'REVENANT' | 'BEHEMOTH' | 'DEATHBLOSSOM' | 'THORN' | 'TEMPEST' | 'JACKAL' | 'HYDRA' | 'MONSOON' | 'TYPHON' | 'WULF' | 'FROST' | 'BASELINE' | 'SCRAPHEAP' | 'BRUISER' | 'SARGE' | 'MASTODON';
 
 /** BLACK rig "SIR ROBOTKILLER" — secret unlockable chassis. Mega-buff pool ids. */
 export type MegaBuffId =
@@ -5184,6 +5184,20 @@ export interface RigMods {
     overchargeSpeedMult: number; overchargePlowScale: number; overchargePlowDamageMult: number;
     overchargeSawDamageMult: number; overchargeSawRadiusMult: number;
   } | null;
+  /** SARGE — Slug-Buck primary, pump-action secondary, incendiary turret barrage. */
+  sarge: {
+    primaryFireRateHz: number; primaryDamage: number; primaryPellets: number; primarySpreadDeg: number; primaryRange: number; primarySpeed: number;
+    secondaryCooldownSec: number; secondaryDamage: number; secondaryPellets: number; secondarySpreadDeg: number; secondaryRange: number;
+    barrageDurationSec: number; barrageCooldownSec: number; turretFireRateHz: number; turretShellDamage: number; turretShellSpeed: number;
+    turretShellRange: number; turretSpreadDeg: number; firePatchRadius: number; firePatchDurationSec: number; firePatchDps: number; firePatchTickSec: number;
+  } | null;
+  /** MASTODON — alternating twin cannon, point-blank shotgun, War Drums/Stampede. */
+  mastodon: {
+    primaryFireRateHz: number; primaryDamage: number; primaryRange: number; primarySpeed: number;
+    secondaryCooldownSec: number; secondaryDamage: number; secondaryRange: number; secondarySpreadDeg: number; secondaryFalloffMin: number;
+    warDrumsDurationSec: number; warDrumsCooldownSec: number; warDrumsPrimaryFireRateHz: number; warDrumsShotgunRangeMult: number;
+    stampedeSpeedMult: number; stampedeDistanceMult: number; stampedeDamage: number;
+  } | null;
 }
 
 /** Neutral rig mods — applied when no rig is equipped (existing balance intact). */
@@ -5216,6 +5230,8 @@ export const NEUTRAL_RIG_MODS: RigMods = {
   baseline: null,
   scrapheap: null,
   bruiser: null,
+  sarge: null,
+  mastodon: null,
 };
 
 /** Phase 3 — rig-class clarity: 0..5 ratings drive the stat bars on rig cards. */
@@ -5897,11 +5913,53 @@ export const RIG_IDENTITIES: Record<RigId, RigIdentity> = {
       },
     },
   },
+  SARGE: {
+    id: 'SARGE',
+    name: 'SARGE',
+    role: 'SHOTGUN / INCENDIARY ZONING',
+    classTag: 'BREACHER',
+    specialty: 'Heavy close-to-mid-range blasts and fireline control',
+    stats: { hull: 2, speed: 2, firepower: 5, utility: 3 },
+    blurb: 'Orange armour, yellow trim, and burnt-orange barrels. The Slug-Buck Shotgun reaches beyond ordinary buckshot without matching a slug; the Heavy Pump-Action hits hard on a long cooldown. Turret Barrage lays damaging fire, but Sarge has no close-range escape from a devour.',
+    accent: '#FF8A24',
+    mods: {
+      ...NEUTRAL_RIG_MODS,
+      hpMult: 0.92,
+      speedMult: 0.94,
+      sarge: {
+        primaryFireRateHz: 1.8, primaryDamage: 18, primaryPellets: 5, primarySpreadDeg: 7, primaryRange: 640, primarySpeed: 1320,
+        secondaryCooldownSec: 4.6, secondaryDamage: 34, secondaryPellets: 7, secondarySpreadDeg: 18, secondaryRange: 340,
+        barrageDurationSec: 6, barrageCooldownSec: 34, turretFireRateHz: 3.1, turretShellDamage: 34, turretShellSpeed: 920,
+        turretShellRange: 640, turretSpreadDeg: 14, firePatchRadius: 58, firePatchDurationSec: 3.8, firePatchDps: 34, firePatchTickSec: 0.4,
+      },
+    },
+  },
+  MASTODON: {
+    id: 'MASTODON',
+    name: 'MASTODON',
+    role: 'TWIN CANNON / POINT-BLANK / STAMPEDE',
+    classTag: 'BRAWLER',
+    specialty: 'Steady ranged pressure, brutal point-blank blasts, and rhythmic charges',
+    stats: { hull: 4, speed: 2, firepower: 4, utility: 4 },
+    blurb: 'Earth-brown armour, weathered grey plates, and tusks. Alternating twin cannons maintain steady pressure; the wide-cone shotgun punishes at point blank and falls off sharply. War Drums accelerates the cannon rhythm, extends shotgun reach, and turns the dash into a slower, longer, high-damage Stampede.',
+    accent: '#B39A72',
+    mods: {
+      ...NEUTRAL_RIG_MODS,
+      hpMult: 1.12,
+      speedMult: 0.9,
+      mastodon: {
+        primaryFireRateHz: 2.7, primaryDamage: 66, primaryRange: 980, primarySpeed: 1480,
+        secondaryCooldownSec: 4.5, secondaryDamage: 190, secondaryRange: 150, secondarySpreadDeg: 82, secondaryFalloffMin: 0.08,
+        warDrumsDurationSec: 7, warDrumsCooldownSec: 38, warDrumsPrimaryFireRateHz: 5.1, warDrumsShotgunRangeMult: 2,
+        stampedeSpeedMult: 0.78, stampedeDistanceMult: 1.45, stampedeDamage: 220,
+      },
+    },
+  },
 };
 
 /** Order used for any rig selection layout. Hidden rigs (RIG_UNLOCKS hiddenRig) are
  *  appended only when unlocked. */
-export const RIG_ORDER: RigId[] = ['BLUE', 'YELLOW', 'RED', 'PACKHUNTER', 'BEHEMOTH', 'TEMPEST', 'JACKAL'];
+export const RIG_ORDER: RigId[] = ['BLUE', 'YELLOW', 'RED', 'PACKHUNTER', 'BEHEMOTH', 'TEMPEST', 'JACKAL', 'SARGE', 'MASTODON'];
 
 // ===== RIG UNLOCKS — SINGLE SOURCE OF TRUTH (Stage 1 rewrite) =====
 // Base rigs are owned on first play. Every other rig unlocks the moment its profile stat
@@ -5922,6 +5980,8 @@ export interface RigUnlockRule {
   hiddenRig?: boolean;
 }
 export const BASE_RIGS: RigId[] = ['BLUE', 'YELLOW', 'RED', 'SCRAPHEAP'];
+/** These two identities are jointly gated by the single Google Play bundle. */
+export const PAID_BUNDLE_RIG_IDS: RigId[] = ['SARGE', 'MASTODON'];
 export const RIG_UNLOCKS: Partial<Record<RigId, RigUnlockRule>> = {
   PACKHUNTER:   { stat: 'totalKills',       target: 2000,   label: 'KILL 2000 ENEMIES', progress: true },
   BEHEMOTH:     { stat: 'secondaryKills',   target: 500,    label: '500 SECONDARY-WEAPON KILLS', progress: true },

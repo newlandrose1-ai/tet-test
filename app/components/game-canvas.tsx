@@ -46,7 +46,16 @@ export default function GameCanvas() {
     const engine = new GameEngine(canvas);
     engineRef.current = engine;
     engine.onGameOver = submitScore;
-    engine.start();
+    let disposed = false;
+    let billingTimeout: number | undefined;
+    const billingReady = engine.initializeGooglePlayPurchases();
+    const billingStartupDeadline = new Promise<void>((resolve) => {
+      billingTimeout = window.setTimeout(resolve, 5000);
+    });
+    void Promise.race([billingReady, billingStartupDeadline]).finally(() => {
+      if (billingTimeout !== undefined) window.clearTimeout(billingTimeout);
+      if (!disposed) engine.start();
+    });
 
     const handleResize = () => engine?.resize?.();
     window.addEventListener('resize', handleResize);
@@ -63,6 +72,7 @@ export default function GameCanvas() {
     window.addEventListener('orientationchange', handleOrientation);
 
     return () => {
+      disposed = true;
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('orientationchange', handleOrientation);
       engine?.destroy?.();

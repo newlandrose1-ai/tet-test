@@ -60,6 +60,7 @@ import { SUPPORT_MENU_PLATE, SUPPORT_PLATE_ENABLED, openSupportLink } from './su
 import { InputManager } from './input-manager';
 import { Renderer } from './renderer';
 import { AudioManager } from './audio-manager';
+import { googlePlayBundlePurchase } from './google-play-bundle-purchase';
 import { WaveManager } from './wave-manager';
 import { loadProfile, saveProfile, recordRunCompletion, accumulateMetrics, completeSigil, getSigilLevel, getSigilProgress, setSigilProgress, computeStarAward, awardStars, isPowerWeaponUnlocked, unlockPowerWeapon, setPowerWeaponLoadout, setBiteDoctrine, setGadget, setRig, awardWarbonds, addBossMeter, markBossDefeated, recordBossKill, setCannonTuning, unlockCannonTier, unlockShotgunAmmo, setShotgunAmmo, unlockAttachment, setEquippedSigil, setNgPlus, computeSkillPointAward, awardSkillPoints, investSkill, cycleOrdnanceModifier, getPredatorRank, bankSkirmishRun, investApexSpec } from './player-profile';
 import { installSandboxHarness, SandboxHarness, RigTag } from './sandbox-harness';
@@ -260,6 +261,7 @@ export class GameEngine {
   private assistTarget: Enemy | null = null;
   private _assistFirePrimary: boolean = false;
   private _arclightPrimaryWasDown = false;
+  private _mastodonPrimaryWasDown = false;
   // Sprint B: Infiltrator-spawned field objects
   infiltratorDecoys: InfiltratorDecoy[] = [];
   smokeFields: SmokeField[] = [];
@@ -486,6 +488,21 @@ export class GameEngine {
   private duelClashApex: boolean = false; // apex (Jennifer) clash — bigger, redder framing
   private duelClashResult: 'win' | 'loss' | 'draw' = 'draw'; // tints the clash flash
   private realDt: number = 0;           // unscaled frame delta (for wall-clock execution pacing)
+
+  // Paired Google Play rigs — all combat values are sourced from asset-config.ts.
+  private sargePrimaryTimer = 0;
+  private sargeSecondaryTimer = 0;
+  private sargeBarrageTimer = 0;
+  private sargeBarrageCooldown = 0;
+  private sargeTurretFireTimer = 0;
+  private mastodonPrimaryTimer = 0;
+  private mastodonSecondaryTimer = 0;
+  private mastodonWarDrumsTimer = 0;
+  private mastodonWarDrumsCooldown = 0;
+  private mastodonDrumBeatTimer = 0;
+  private mastodonBarrelSide: -1 | 1 = -1;
+  private mastodonStampedeHits: Set<number> = new Set();
+  private _premiumAbilityDown = false;
 
   // PHASE 19A — Expanded Zoom System
   private lastEnemyZoom: number = 1.0;   // zoom lerp for last-enemy-of-wave drama
@@ -1752,6 +1769,55 @@ export class GameEngine {
     return !isRigUnlocked(this.playerProfile, id);
   }
 
+  /** Reconcile native Play ownership before starting gameplay; web builds fail closed. */
+  public async initializeGooglePlayPurchases(): Promise<void> {
+    try {
+      await googlePlayBundlePurchase.initialize((owned) => this.setPaidRigBundleOwned(owned));
+    } catch (error) {
+      // Billing failure must not block the game, but the two paid rigs remain locked.
+      console.error('Google Play billing initialization failed; paid rigs stay locked.', error);
+      this.setPaidRigBundleOwned(false);
+    }
+  }
+
+  /** Runtime entitlement mirror only; saveProfile deliberately strips this field. */
+  public setPaidRigBundleOwned(owned: boolean) {
+    const equippedPaidRig = this.playerProfile.equippedRig === 'SARGE' || this.playerProfile.equippedRig === 'MASTODON';
+    const ownershipChanged = this.playerProfile.paidRigBundleOwned !== owned;
+    if (!ownershipChanged && (owned || !equippedPaidRig)) return;
+    this.playerProfile = { ...this.playerProfile, paidRigBundleOwned: owned };
+    if (!owned && equippedPaidRig) {
+      this.playerProfile = setRig(this.playerProfile, null);
+      saveProfile(this.playerProfile);
+      if (this.rigSelectId === 'SARGE' || this.rigSelectId === 'MASTODON') this.rigSelectId = null;
+    }
+    this.refreshRigMods();
+    if (ownershipChanged) {
+      this.addKillNotification(owned ? 'SARGE + MASTODON BUNDLE RESTORED' : 'PAID TANK BUNDLE NOT OWNED', owned ? '#FFB703' : '#AAB2BB');
+    }
+  }
+
+  private async purchaseSargeMastodonBundle() {
+    if (this.playerProfile.paidRigBundleOwned) return;
+    try {
+      await googlePlayBundlePurchase.purchaseBundle();
+      this.addKillNotification('PURCHASE SENT — WAITING FOR GOOGLE PLAY', '#FFB703');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Google Play purchase unavailable.';
+      this.addKillNotification(message.slice(0, 64).toUpperCase(), '#FF6B57');
+    }
+  }
+
+  private async restoreSargeMastodonBundle() {
+    try {
+      const owned = await googlePlayBundlePurchase.restorePurchases();
+      this.addKillNotification(owned ? 'SARGE + MASTODON RESTORED' : 'NO BUNDLE PURCHASE FOUND', owned ? '#FFB703' : '#AAB2BB');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Google Play restore unavailable.';
+      this.addKillNotification(message.slice(0, 64).toUpperCase(), '#FF6B57');
+    }
+  }
+
   /** Rig-unlock counters (profile.rigStats). mode 'add' increments, 'max' keeps the best. */
   private bumpRigStat(key: RigStatKey, n: number = 1, mode: 'add' | 'max' = 'add') {
     const s = this.playerProfile.rigStats || (this.playerProfile.rigStats = {});
@@ -1804,6 +1870,7 @@ export class GameEngine {
     const layout = this.rigSelectLayout();
     const inRect = (r: { x: number; y: number; w: number; h: number }) =>
       mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h;
+    const restoreRect = { x: Math.max(8, this.canvas.width - 176), y: 12, w: 164, h: 30 };
 
     if (this.rigConfirmFlash > 0) this.rigConfirmFlash = Math.max(0, this.rigConfirmFlash - dt);
 
@@ -1835,7 +1902,9 @@ export class GameEngine {
       this._rigClickHandled = true;
       this.audio.resume();
       const backRect = computeBackButton();
-      if (layout.compact && layout.prevArrow && inRect(layout.prevArrow)) {
+      if (inRect(restoreRect)) {
+        void this.restoreSargeMastodonBundle();
+      } else if (layout.compact && layout.prevArrow && inRect(layout.prevArrow)) {
         this.rigFocusIndex = (this.rigFocusIndex - 1 + order.length) % order.length;
         this.audio.playWeaponSwap();
       } else if (layout.compact && layout.nextArrow && inRect(layout.nextArrow)) {
@@ -1849,13 +1918,24 @@ export class GameEngine {
         this.rigFocusIndex = layout.cards[hover].index;
         if (!this.isRigLocked(clickedId)) {
           this.rigSelectId = this.rigSelectId === clickedId ? null : clickedId;
+        } else if (clickedId === 'SARGE' || clickedId === 'MASTODON') {
+          // Focus the locked tank to show its details; purchase requires the explicit CTA.
+          this.rigSelectId = null;
         } else {
           const req = rigRequirementText(this.playerProfile, clickedId);
           if (req) this.showRigUnlockNotice(`LOCKED — ${req}`, '#ff5a3c');
         }
         this.audio.playWeaponSwap();
       } else if (inRect(layout.confirm)) {
-        this.commitRig();
+        const focusedId = order[this.rigFocusIndex];
+        if ((focusedId === 'SARGE' || focusedId === 'MASTODON') && this.isRigLocked(focusedId)) {
+          void this.purchaseSargeMastodonBundle();
+        } else {
+          if ((focusedId === 'SARGE' || focusedId === 'MASTODON') && !this.rigSelectId) {
+            this.rigSelectId = focusedId;
+          }
+          this.commitRig();
+        }
       } else if (inRect(layout.remove)) {
         this.rigSelectId = null;
         this.commitRig();
@@ -6647,6 +6727,7 @@ export class GameEngine {
     }
 
     this.updateAutoAssist(dt);
+    this.updateSargeMastodon(dt);
     this.handleShooting();
     this.handleRightClickWeapons(dt);
     this.updateAutoMg(dt);
@@ -7011,9 +7092,11 @@ export class GameEngine {
         const rl = Math.sqrt(p.dashDirX * p.dashDirX + p.dashDirY * p.dashDirY) || 1;
         p.dashDirX /= rl; p.dashDirY /= rl;
       }
+      const dashPrevX = p.x, dashPrevY = p.y;
       p.x += p.dashDirX * p.dashSpeed * dt;
       p.y += p.dashDirY * p.dashSpeed * dt;
       p.iFrames = true;
+      if (p.mastodonStampedeActive) this.mastodonStampedeRam(dashPrevX, dashPrevY);
 
       this.spawnParticlesAt(p.x, p.y, p.isPinballStrike ? 'METEOR_TRAIL' : (p.isRampage ? 'RAMPAGE_TRAIL' : 'DASH_TRAIL'));
       if (p.isPinballStrike) this.checkMeteorImpact();
@@ -7024,6 +7107,8 @@ export class GameEngine {
         p.isDashing = false;
         p.iFrames = false;
         p.fireChargeDash = false; // fire-charge window closes when the dash ends
+        p.mastodonStampedeActive = false;
+        this.mastodonStampedeHits.clear();
         // Phase 38 — Pinball strike end: consume all chain momentum (single-use burst)
         if (p.isPinballStrike) {
           p.isPinballStrike = false;
@@ -7506,6 +7591,13 @@ export class GameEngine {
             p.dashSpeed = GC.PLAYER_DASH_SPEED * impulseScale * (1 + speedBonus);
             if (p.isRampage) p.dashSpeed *= GC.RAMPAGE_DASH_SPEED_MULT;
             p.dashTimer = p.dashDuration * (1 + durBonus);
+            const stampede = !!this.rigMods.mastodon && this.mastodonWarDrumsTimer > 0;
+            p.mastodonStampedeActive = stampede;
+            this.mastodonStampedeHits.clear();
+            if (stampede && this.rigMods.mastodon) {
+              p.dashSpeed *= this.rigMods.mastodon.stampedeSpeedMult;
+              p.dashTimer *= this.rigMods.mastodon.stampedeDistanceMult;
+            }
             if (this.rigMods.arclight && this.overclockTimer > 0) {
               p.dashSpeed *= ARCLIGHT_OVERCLOCK_DASH_DISTANCE_MULT;
             }
@@ -7625,7 +7717,7 @@ export class GameEngine {
     // PackHunter remaps Q → Holo Drone Swarm and C → Overdrive.
     // BEHEMOTH remaps Q → homing Missile Salvo.
     // Skip universal Q-overdrive when either is equipped.
-    if (!this.rigMods.packhunter && !this.rigMods.behemoth && !this.rigMods.deathblossom && !this.rigMods.thorn && !this.rigMods.arc && !this.rigMods.jackal && !this.rigMods.hydra && !this.rigMods.monsoon && !this.rigMods.typhon && !this.rigMods.wulf && !this.rigMods.frost && !this.rigMods.scrapheap && !this.rigMods.baseline && !this.rigMods.black && !this.rigMods.revenant && !this.rigMods.bruiser) {
+    if (!this.rigMods.packhunter && !this.rigMods.behemoth && !this.rigMods.deathblossom && !this.rigMods.thorn && !this.rigMods.arc && !this.rigMods.jackal && !this.rigMods.hydra && !this.rigMods.monsoon && !this.rigMods.typhon && !this.rigMods.wulf && !this.rigMods.frost && !this.rigMods.scrapheap && !this.rigMods.baseline && !this.rigMods.black && !this.rigMods.revenant && !this.rigMods.bruiser && !this.rigMods.sarge && !this.rigMods.mastodon) {
       const odKey = !!this.input.state.keys['q'];
       if (odKey && !this._overdriveToggled) {
         this._overdriveToggled = true;
@@ -9045,12 +9137,20 @@ export class GameEngine {
     const arclight = !!this.rigMods.arclight;
     const arclightPress = inp.mouseDown && !this._arclightPrimaryWasDown;
     this._arclightPrimaryWasDown = inp.mouseDown;
+    const mastodonPress = inp.mouseDown && !this._mastodonPrimaryWasDown;
+    this._mastodonPrimaryWasDown = inp.mouseDown;
     if (p.isStaggered) return;
     // Left click — always fires MALICE (Main Cannon). Auto-assist can also request
     // a primary shot when enabled and the player is not manually firing.
     // PackHunter has NO main cannon — only shotgun + ordnance.
     // BEHEMOTH has NO main cannon — LMB spins up the heavy minigun (updateBehemoth).
     if ((!inp.mouseDown && (!this._assistFirePrimary || arclight)) || (arclight && !arclightPress) || p.isDashing || this.rigMods.packhunter || this.rigMods.behemoth || this.rigMods.deathblossom) return;
+    if (this.rigMods.sarge) { this.fireSargePrimary(); return; }
+    if (this.rigMods.mastodon) {
+      const fullAuto = this.mastodonWarDrumsTimer > 0;
+      if (fullAuto || mastodonPress || this._assistFirePrimary) this.fireMastodonPrimary();
+      return;
+    }
     // THORN fires its combined bullet-hell primary instead of the main cannon.
     if (this.rigMods.thorn) { this.fireThornBulletHell(); return; }
     // JACKAL — LMB punches a slow, piercing RAIL shot (no main cannon on this hull).
@@ -9079,6 +9179,198 @@ export class GameEngine {
    * Manual aim/fire always wins — assist only fills the gaps. Default OFF, so the desktop
    * path is byte-identical unless the player turns it on.
    */
+  /** Sarge/Mastodon Q timers, cooldowns, and Sarge's paired incendiary turret cadence. */
+  private updateSargeMastodon(dt: number) {
+    const sarge = this.rigMods.sarge;
+    const mastodon = this.rigMods.mastodon;
+    if (!sarge && !mastodon) {
+      this.player.sargeTurretsActive = false;
+      this.player.mastodonWarDrumsActive = false;
+      this.player.mastodonStampedeActive = false;
+      this._premiumAbilityDown = false;
+      return;
+    }
+    if (this.sargePrimaryTimer > 0) this.sargePrimaryTimer = Math.max(0, this.sargePrimaryTimer - dt);
+    if (this.sargeSecondaryTimer > 0) {
+      const wasCooling = this.sargeSecondaryTimer > 0;
+      this.sargeSecondaryTimer = Math.max(0, this.sargeSecondaryTimer - dt);
+      if (wasCooling && this.sargeSecondaryTimer === 0 && sarge) this.audio.playShotgunReady();
+    }
+    if (this.sargeBarrageCooldown > 0) this.sargeBarrageCooldown = Math.max(0, this.sargeBarrageCooldown - dt);
+    if (this.sargeBarrageTimer > 0) {
+      this.sargeBarrageTimer = Math.max(0, this.sargeBarrageTimer - dt);
+      this.player.sargeTurretsActive = this.sargeBarrageTimer > 0;
+      this.sargeTurretFireTimer -= dt;
+      if (this.sargeBarrageTimer > 0 && this.sargeTurretFireTimer <= 0 && !this.player.isDashing) {
+        this.fireSargeTurretPair(sarge!);
+        this.sargeTurretFireTimer += 1 / sarge!.turretFireRateHz;
+      }
+      if (this.sargeBarrageTimer <= 0) this.player.sargeTurretsActive = false;
+    }
+    if (this.mastodonPrimaryTimer > 0) this.mastodonPrimaryTimer = Math.max(0, this.mastodonPrimaryTimer - dt);
+    if (this.mastodonSecondaryTimer > 0) this.mastodonSecondaryTimer = Math.max(0, this.mastodonSecondaryTimer - dt);
+    if (this.mastodonWarDrumsCooldown > 0) this.mastodonWarDrumsCooldown = Math.max(0, this.mastodonWarDrumsCooldown - dt);
+    if (this.mastodonWarDrumsTimer > 0) this.mastodonWarDrumsTimer = Math.max(0, this.mastodonWarDrumsTimer - dt);
+    this.player.mastodonWarDrumsActive = !!mastodon && this.mastodonWarDrumsTimer > 0;
+    if (this.player.mastodonWarDrumsActive) {
+      this.mastodonDrumBeatTimer -= dt;
+      if (this.mastodonDrumBeatTimer <= 0) {
+        this.audio.playWarDrumBeat();
+        this.mastodonDrumBeatTimer = 0.58;
+      }
+    }
+
+    const qDown = !!(this.input.state.keys['q'] || this.input.state.keys['Q']);
+    if (qDown && !this._premiumAbilityDown && !this.player.isStaggered) {
+      if (sarge && this.sargeBarrageCooldown <= 0) {
+        this.sargeBarrageTimer = sarge.barrageDurationSec;
+        this.sargeBarrageCooldown = sarge.barrageCooldownSec;
+        this.sargeTurretFireTimer = 0;
+        this.player.sargeTurretsActive = true;
+        this.addKillNotification('TURRET BARRAGE', '#FFD23F');
+        this.audio.playSargeBarrageStart();
+      } else if (mastodon && this.mastodonWarDrumsCooldown <= 0) {
+        this.mastodonWarDrumsTimer = mastodon.warDrumsDurationSec;
+        this.mastodonWarDrumsCooldown = mastodon.warDrumsCooldownSec;
+        this.mastodonDrumBeatTimer = 0;
+        this.player.mastodonWarDrumsActive = true;
+        this.audio.playWarDrumsStart();
+        this.addKillNotification('WAR DRUMS — STAMPEDE READY', '#B39A72');
+      }
+    }
+    this._premiumAbilityDown = qDown;
+  }
+
+  private fireSargeTurretPair(m: NonNullable<RigMods['sarge']>) {
+    const p = this.player;
+    for (const side of [-1, 1] as const) {
+      const angle = p.angle + (Math.random() - 0.5) * m.turretSpreadDeg * Math.PI / 180;
+      const sx = p.x + Math.cos(p.angle + Math.PI / 2) * side * p.radius * 0.76;
+      const sy = p.y + Math.sin(p.angle + Math.PI / 2) * side * p.radius * 0.76;
+      this.bullets.push({
+        id: this.nextId(), x: sx, y: sy, vx: Math.cos(angle) * m.turretShellSpeed, vy: Math.sin(angle) * m.turretShellSpeed,
+        radius: 6, damage: this.weaponDamage(m.turretShellDamage), pierceCount: 0, maxPierce: 1,
+        alive: true, fromPlayer: true, isArtilleryShot: false, hitEnemies: new Set(), damageType: DamageType.KINETIC,
+        hitWallIds: new Set(), isSargeShell: true, maxRange: m.turretShellRange, travelled: 0,
+      });
+    }
+    this.audio.playSargeIncendiaryShot();
+  }
+
+  private fireSargePrimary() {
+    const m = this.rigMods.sarge, p = this.player;
+    if (!m || this.sargePrimaryTimer > 0 || p.isDashing) return;
+    this.sargePrimaryTimer = 1 / m.primaryFireRateHz;
+    const spread = m.primarySpreadDeg * Math.PI / 180;
+    for (let i = 0; i < m.primaryPellets; i++) {
+      const a = p.angle + (Math.random() - 0.5) * spread;
+      this.bullets.push({
+        id: this.nextId(), x: p.x + Math.cos(p.angle) * (p.radius + 9), y: p.y + Math.sin(p.angle) * (p.radius + 9),
+        vx: Math.cos(a) * m.primarySpeed, vy: Math.sin(a) * m.primarySpeed, radius: 4.2,
+        damage: this.weaponDamage(m.primaryDamage), pierceCount: 0, maxPierce: 1, alive: true, fromPlayer: true,
+        isArtilleryShot: false, hitEnemies: new Set(), damageType: DamageType.KINETIC, hitWallIds: new Set(),
+        isPellet: true, maxRange: m.primaryRange, travelled: 0,
+      });
+    }
+    this.audio.playSargeSlugBuck();
+    this.spawnDirectionalParticles(p.x + Math.cos(p.angle) * p.radius, p.y + Math.sin(p.angle) * p.radius, p.angle, spread, 'HELLSTORM_BLAST');
+    this.triggerShake(5, 0.09);
+  }
+
+  private fireSargeSecondary() {
+    const m = this.rigMods.sarge, p = this.player;
+    if (!m || this.sargeSecondaryTimer > 0 || p.isDashing) return;
+    this.sargeSecondaryTimer = m.secondaryCooldownSec;
+    const spread = m.secondarySpreadDeg * Math.PI / 180;
+    for (let i = 0; i < m.secondaryPellets; i++) {
+      const a = p.angle + (Math.random() - 0.5) * spread;
+      this.bullets.push({
+        id: this.nextId(), x: p.x + Math.cos(p.angle) * p.radius, y: p.y + Math.sin(p.angle) * p.radius,
+        vx: Math.cos(a) * m.primarySpeed * 0.82, vy: Math.sin(a) * m.primarySpeed * 0.82, radius: 5.5,
+        damage: this.weaponDamage(m.secondaryDamage), pierceCount: 0, maxPierce: 1, alive: true, fromPlayer: true,
+        isArtilleryShot: false, hitEnemies: new Set(), damageType: DamageType.KINETIC, hitWallIds: new Set(),
+        isPellet: true, maxRange: m.secondaryRange, travelled: 0,
+      });
+    }
+    this.audio.playSargePumpBlast();
+    this.triggerShake(10, 0.14);
+    this.spawnDirectionalParticles(p.x + Math.cos(p.angle) * p.radius, p.y + Math.sin(p.angle) * p.radius, p.angle, spread, 'HELLSTORM_BLAST');
+  }
+
+  private fireMastodonPrimary() {
+    const m = this.rigMods.mastodon, p = this.player;
+    if (!m || this.mastodonPrimaryTimer > 0 || p.isDashing) return;
+    const rapid = this.mastodonWarDrumsTimer > 0;
+    this.mastodonPrimaryTimer = 1 / (rapid ? m.warDrumsPrimaryFireRateHz : m.primaryFireRateHz);
+    this.mastodonBarrelSide = this.mastodonBarrelSide === 1 ? -1 : 1;
+    const side = this.mastodonBarrelSide;
+    const sx = p.x + Math.cos(p.angle + Math.PI / 2) * side * p.radius * 0.44 + Math.cos(p.angle) * (p.radius + 5);
+    const sy = p.y + Math.sin(p.angle + Math.PI / 2) * side * p.radius * 0.44 + Math.sin(p.angle) * (p.radius + 5);
+    this.bullets.push({
+      id: this.nextId(), x: sx, y: sy, vx: Math.cos(p.angle) * m.primarySpeed, vy: Math.sin(p.angle) * m.primarySpeed,
+      radius: 6, damage: this.weaponDamage(m.primaryDamage), pierceCount: 0, maxPierce: 1,
+      alive: true, fromPlayer: true, isArtilleryShot: false, hitEnemies: new Set(), damageType: DamageType.KINETIC,
+      hitWallIds: new Set(), isMastodonCannon: true, mastodonBarrelSide: side, maxRange: m.primaryRange, travelled: 0,
+    });
+    this.audio.playMastodonCannon(side, rapid);
+  }
+
+  private fireMastodonShotgun() {
+    const m = this.rigMods.mastodon, p = this.player;
+    if (!m || this.mastodonSecondaryTimer > 0 || p.isDashing) return;
+    this.mastodonSecondaryTimer = m.secondaryCooldownSec;
+    const range = m.secondaryRange * (this.mastodonWarDrumsTimer > 0 ? m.warDrumsShotgunRangeMult : 1);
+    const spread = m.secondarySpreadDeg * Math.PI / 180;
+    const pelletCount = 9;
+    for (let i = 0; i < pelletCount; i++) {
+      const a = p.angle + (Math.random() - 0.5) * spread;
+      this.bullets.push({
+        id: this.nextId(), x: p.x + Math.cos(p.angle) * p.radius, y: p.y + Math.sin(p.angle) * p.radius,
+        vx: Math.cos(a) * 820, vy: Math.sin(a) * 820, radius: 6.5,
+        damage: this.weaponDamage(m.secondaryDamage / pelletCount), pierceCount: 0, maxPierce: 1, alive: true, fromPlayer: true,
+        isArtilleryShot: false, hitEnemies: new Set(), damageType: DamageType.KINETIC, hitWallIds: new Set(), isPellet: true,
+        maxRange: range, travelled: 0, falloffOriginX: p.x, falloffOriginY: p.y, falloffRange: m.secondaryRange, falloffMin: m.secondaryFalloffMin,
+      });
+    }
+    this.audio.playMastodonShotgun();
+    this.triggerShake(11, 0.16);
+    this.spawnDirectionalParticles(p.x + Math.cos(p.angle) * p.radius, p.y + Math.sin(p.angle) * p.radius, p.angle, spread, 'HELLSTORM_BLAST');
+  }
+
+  private mastodonStampedeRam(prevX: number, prevY: number) {
+    const p = this.player, m = this.rigMods.mastodon;
+    if (!p || !m || !p.isDashing || !p.mastodonStampedeActive) return;
+    for (const e of this.enemies) {
+      if (!e.alive || this.mastodonStampedeHits.has(e.id)) continue;
+      const contactT = segmentCircleT(prevX, prevY, p.x, p.y, e.x, e.y, p.radius + e.radius + 18);
+      if (contactT < 0) continue;
+      this.mastodonStampedeHits.add(e.id);
+      const dmg = this.weaponDamage(m.stampedeDamage);
+      this.applyEnemyDamage(e, dmg);
+      e.hitFlashTimer = GC.HIT_FLASH_DURATION;
+      this.spawnParticlesAt(e.x, e.y, 'DASH_IMPACT');
+      this.spawnDamageNumber(e.x, e.y - e.radius, Math.round(dmg), false, false);
+      this.triggerShake(8, 0.12);
+      this.audio.playEnemyHit();
+      if (e.alive && e.hp <= 0) this.creditEnemyKill(e);
+    }
+  }
+
+  private createSargeFirePatch(x: number, y: number, m: NonNullable<RigMods['sarge']>) {
+    if (this.oilPuddles.length >= 60) {
+      const firstSarge = this.oilPuddles.findIndex(p => p.ownerRig === 'SARGE');
+      if (firstSarge >= 0) this.oilPuddles.splice(firstSarge, 1);
+      else return;
+    }
+    this.oilPuddles.push({
+      id: this._oilIdSeq++, x, y, radius: m.firePatchRadius,
+      life: m.firePatchDurationSec, maxLife: m.firePatchDurationSec, igniteAnim: 0,
+      ownerRig: 'SARGE', damagePerTick: m.firePatchDps * m.firePatchTickSec,
+      tickSec: m.firePatchTickSec, tickTimer: 0,
+    });
+    this.spawnParticlesAt(x, y, 'FIRE_BURST');
+  }
+
   private updateAutoAssist(dt: number) {
     this._assistFirePrimary = false;
     this.assistTarget = null;
@@ -9149,7 +9441,9 @@ export class GameEngine {
       this._rightHoldTimer += dt;
       // BLACK rig swaps the shotgun slot for the LASER PROSPO (hitscan cone).
       {
-        if (this.rigMods.black) this.fireLaserProspo();
+        if (this.rigMods.sarge) this.fireSargeSecondary();
+        else if (this.rigMods.mastodon) this.fireMastodonShotgun();
+        else if (this.rigMods.black) this.fireLaserProspo();
         else if (this.rigMods.behemoth) this.fireBehemothHeavyShotgun();
         else if (this.rigMods.deathblossom) { /* DEATH BLOSSOM has no shotgun — magnetize + discharge beam do the work */ }
         else if (this.rigMods.thorn) { /* THORN — shotgun is integrated into the bullet-hell primary; no separate shotgun */ }
@@ -19501,7 +19795,11 @@ export class GameEngine {
       // THORN bullet-hell range cull — short-lived rounds fall off at range
       if (b.maxRange !== undefined) {
         b.travelled = (b.travelled ?? 0) + Math.hypot(b.vx, b.vy) * dt;
-        if (b.travelled >= b.maxRange) { b.alive = false; continue; }
+        if (b.travelled >= b.maxRange) {
+          if (b.isSargeShell && this.rigMods.sarge) this.createSargeFirePatch(b.x, b.y, this.rigMods.sarge);
+          b.alive = false;
+          continue;
+        }
       }
 
       // Bullet-wall collision — Session 78: swept segment (last position → this one) against
@@ -19540,6 +19838,7 @@ export class GameEngine {
             b.y = sy0 + sdy * hitT;
             // Surface-based hit particles + bullet pock
             this.spawnImpactVFX(b.x, b.y, wall.material);
+            if (b.isSargeShell && this.rigMods.sarge) this.createSargeFirePatch(b.x, b.y, this.rigMods.sarge);
             this.audio.playWallHit(wall.material);
           } else {
             // Penetrating — reduced damage already applied, bullet continues
@@ -19560,6 +19859,7 @@ export class GameEngine {
             b.x = sx0 + sdx * ct;
             b.y = sy0 + sdy * ct;
             this.damageClutter(cl, b.damage);
+            if (b.isSargeShell && this.rigMods.sarge) this.createSargeFirePatch(b.x, b.y, this.rigMods.sarge);
             b.alive = false;
             // Clutter surface — map prop type to a material for the impact burst.
             this.spawnImpactVFX(b.x, b.y, this.clutterMaterial(cl.clutterType));
@@ -19607,12 +19907,19 @@ export class GameEngine {
             }
           }
           b.hitEnemies.add(e.id);
+          if (b.isSargeShell && this.rigMods.sarge) this.createSargeFirePatch(b.x, b.y, this.rigMods.sarge);
           // Infiltrator/Jennifer take AMPLIFIED damage during exposed dash-recovery windows
           let dealt = b.damage;
+          if (b.falloffRange && b.falloffOriginX !== undefined && b.falloffOriginY !== undefined) {
+            const falloffDist = Math.hypot(e.x - b.falloffOriginX, e.y - b.falloffOriginY);
+            const falloffMin = b.falloffMin ?? 0;
+            const falloffT = Math.min(1, falloffDist / b.falloffRange);
+            dealt = Math.round(dealt * (1 - falloffT * (1 - falloffMin)));
+          }
           if (e.type === EnemyType.INFILTRATOR && e.inf && e.inf.dashRecovery > 0) {
-            dealt = Math.round(b.damage * GC.INFILTRATOR_RECOVERY_DAMAGE_MULT);
+            dealt = Math.round(dealt * GC.INFILTRATOR_RECOVERY_DAMAGE_MULT);
           } else if (e.type === EnemyType.JENNIFER && e.jennifer && e.jennifer.dashRecovery > 0) {
-            dealt = Math.round(b.damage * GC.INFILTRATOR_RECOVERY_DAMAGE_MULT);
+            dealt = Math.round(dealt * GC.INFILTRATOR_RECOVERY_DAMAGE_MULT);
           }
           // Damaging the Infiltrator mid-summon interrupts the backup call
           if (e.type === EnemyType.INFILTRATOR && e.inf && e.inf.backupTelegraph > 0) {
@@ -20366,6 +20673,26 @@ export class GameEngine {
       o.life -= dt;
       if (o.igniteAnim < 1) o.igniteAnim = Math.min(1, o.igniteAnim + dt * 3);
       if (o.life <= 0) { this.oilPuddles.splice(i, 1); continue; }
+      if (o.ownerRig === 'SARGE') {
+        o.tickTimer = (o.tickTimer ?? 0) - dt;
+        if (o.tickTimer <= 0) {
+          o.tickTimer += o.tickSec ?? 0.4;
+          const r2 = o.radius * o.radius;
+          for (const enemy of this.enemies) {
+            if (!enemy.alive) continue;
+            const ex = enemy.x - o.x, ey = enemy.y - o.y;
+            if (ex * ex + ey * ey > (o.radius + enemy.radius) ** 2) continue;
+            const damage = o.damagePerTick ?? 0;
+            if (damage <= 0) continue;
+            this.applyEnemyDamage(enemy, damage);
+            enemy.hitFlashTimer = GC.HIT_FLASH_DURATION;
+            this.spawnDamageNumber(enemy.x, enemy.y - enemy.radius, Math.round(damage), false, false);
+            if (enemy.alive && enemy.hp <= 0) this.creditEnemyKill(enemy);
+          }
+          if (Math.random() < 0.7) this.spawnParticlesAt(o.x + (Math.random() - 0.5) * o.radius, o.y + (Math.random() - 0.5) * o.radius, 'FIRE_BURST');
+        }
+        continue;
+      }
       const dx = p.x - o.x, dy = p.y - o.y;
       if (dx * dx + dy * dy <= o.radius * o.radius) inOil = true;
     }

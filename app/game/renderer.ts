@@ -2374,6 +2374,19 @@ export class Renderer {
       c.stroke();
     }
 
+    if (player.mastodonWarDrumsActive) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.time * 7);
+      const auraR = player.radius * (2.2 + pulse * 0.22);
+      const aura = c.createRadialGradient(sx, drawSy, auraR * 0.24, sx, drawSy, auraR);
+      aura.addColorStop(0, 'rgba(197,159,102,0.03)');
+      aura.addColorStop(0.72, `rgba(178,151,110,${0.12 + pulse * 0.06})`);
+      aura.addColorStop(1, 'rgba(100,81,59,0)');
+      c.fillStyle = aura; c.beginPath(); c.arc(sx, drawSy, auraR, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = `rgba(221,207,173,${0.42 + pulse * 0.35})`; c.lineWidth = 2;
+      c.setLineDash([7, 9]); c.lineDashOffset = -this.time * 45;
+      c.beginPath(); c.arc(sx, drawSy, auraR * 0.88, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
+    }
+
     // ===== MAGLOCK field — orange containment ring held around the tank =====
     if (player.maglockActive) {
       const fieldR = GADGET_TUNING.MAGLOCK_RADIUS;
@@ -3177,6 +3190,40 @@ export class Renderer {
     c.rotate(angle);
     // Local frame: +x = forward (barrel dir), +y = right flank.
     switch (rigId) {
+      case 'SARGE': {
+        c.fillStyle = 'rgba(207,78,17,0.82)'; c.strokeStyle = '#FFB52E'; c.lineWidth = Math.max(1.4, r * 0.055);
+        c.beginPath(); c.moveTo(-r * 0.48, -r * 0.38); c.lineTo(r * 0.23, -r * 0.49); c.lineTo(r * 0.48, 0); c.lineTo(r * 0.23, r * 0.49); c.lineTo(-r * 0.48, r * 0.38); c.closePath(); c.fill(); c.stroke();
+        c.strokeStyle = '#FFD34A'; c.lineWidth = Math.max(1.5, r * 0.075);
+        c.beginPath(); c.moveTo(-r * 0.22, -r * 0.31); c.lineTo(r * 0.32, -r * 0.25); c.moveTo(-r * 0.22, r * 0.31); c.lineTo(r * 0.32, r * 0.25); c.stroke();
+        c.fillStyle = '#71300F';
+        for (const side of [-1, 1]) {
+          const turretX = player.sargeTurretsActive ? r * 0.02 : r * 0.17;
+          const turretY = side * (player.sargeTurretsActive ? r * 0.82 : r * 0.62);
+          c.fillRect(turretX, turretY - r * 0.095, r * 0.72, r * 0.19);
+          c.fillStyle = '#FFCA3A'; c.fillRect(turretX + r * 0.43, turretY - r * 0.035, r * 0.20, r * 0.07); c.fillStyle = '#71300F';
+          if (player.sargeTurretsActive) {
+            c.strokeStyle = 'rgba(255,209,64,0.8)'; c.lineWidth = 2;
+            c.beginPath(); c.arc(turretX + r * 0.48, turretY, r * 0.23, 0, Math.PI * 2); c.stroke();
+          }
+        }
+        break;
+      }
+      case 'MASTODON': {
+        c.fillStyle = 'rgba(102,75,45,0.88)'; c.strokeStyle = '#A99B80'; c.lineWidth = Math.max(1.6, r * 0.07);
+        for (const side of [-1, 1]) {
+          c.beginPath(); c.moveTo(-r * 0.34, side * r * 0.34); c.lineTo(-r * 0.02, side * r * 0.60); c.lineTo(r * 0.43, side * r * 0.46); c.lineTo(r * 0.27, side * r * 0.22); c.closePath(); c.fill(); c.stroke();
+          c.strokeStyle = '#D4C7A8'; c.lineWidth = Math.max(2, r * 0.11);
+          c.beginPath(); c.moveTo(r * 0.22, side * r * 0.29); c.quadraticCurveTo(r * 0.75, side * r * 0.40, r * 0.83, side * r * 0.04); c.stroke();
+          c.strokeStyle = '#A99B80'; c.lineWidth = Math.max(1.6, r * 0.07);
+        }
+        c.fillStyle = '#3E3428';
+        c.fillRect(r * 0.28, -r * 0.34, r * 0.76, r * 0.16);
+        c.fillRect(r * 0.28, r * 0.18, r * 0.76, r * 0.16);
+        c.fillStyle = '#B9AC91';
+        c.fillRect(r * 0.77, -r * 0.30, r * 0.20, r * 0.08);
+        c.fillRect(r * 0.77, r * 0.22, r * 0.20, r * 0.08);
+        break;
+      }
       case 'BLUE': {
         // BULWARK — angular deflector bracket armour on both flanks.
         c.lineJoin = 'miter';
@@ -5606,10 +5653,28 @@ export class Renderer {
       return;
     }
 
+    const speedRaw = Math.sqrt(bullet.vx * bullet.vx + bullet.vy * bullet.vy);
+
+    if (bullet.isSargeShell && speedRaw > 0) {
+      const nx = -bullet.vx / speedRaw, ny = -bullet.vy / speedRaw;
+      c.shadowColor = 'rgba(255,130,35,0.95)'; c.shadowBlur = 12;
+      c.beginPath(); c.moveTo(sx, sy); c.lineTo(sx + nx * 24, sy + ny * 24);
+      c.strokeStyle = 'rgba(255,145,35,0.9)'; c.lineWidth = 5; c.lineCap = 'round'; c.stroke();
+      c.beginPath(); c.arc(sx, sy, 4.5, 0, Math.PI * 2); c.fillStyle = '#FFE36E'; c.fill();
+      c.shadowBlur = 0; c.lineCap = 'butt'; return;
+    }
+    if (bullet.isMastodonCannon && speedRaw > 0) {
+      const nx = -bullet.vx / speedRaw, ny = -bullet.vy / speedRaw;
+      const tint = bullet.mastodonBarrelSide === 1 ? '183,166,130' : '220,213,193';
+      c.shadowColor = `rgba(${tint},0.95)`; c.shadowBlur = 10;
+      c.beginPath(); c.moveTo(sx, sy); c.lineTo(sx + nx * 26, sy + ny * 26);
+      c.strokeStyle = `rgba(${tint},0.95)`; c.lineWidth = 4; c.lineCap = 'round'; c.stroke();
+      c.beginPath(); c.arc(sx, sy, 3, 0, Math.PI * 2); c.fillStyle = '#fff2d3'; c.fill();
+      c.shadowBlur = 0; c.lineCap = 'butt'; return;
+    }
+
     // Red Rig MG damage rounds are invisible — only the middle tracer is drawn.
     if (bullet.mgInvisible) return;
-
-    const speedRaw = Math.sqrt(bullet.vx * bullet.vx + bullet.vy * bullet.vy);
 
     // Red Rig MG tracer — one bright streak per 3-round burst.
     if (bullet.isMgTracer && speedRaw > 0) {
@@ -8917,17 +8982,30 @@ export class Renderer {
       const spread = Math.max(0, Math.min(1, p.igniteAnim));
       const fade = p.maxLife > 0 ? Math.max(0, Math.min(1, p.life / p.maxLife)) : 1;
       const r = p.radius * (0.4 + 0.6 * spread);
-      const g = c.createRadialGradient(sx, sy, r * 0.1, sx, sy, r);
-      g.addColorStop(0, `rgba(30,22,18,${0.55 * fade})`);
-      g.addColorStop(0.7, `rgba(18,14,12,${0.4 * fade})`);
-      g.addColorStop(1, 'rgba(10,8,8,0)');
-      c.fillStyle = g;
-      c.beginPath();
-      c.ellipse(sx, sy, r, r * 0.62, 0, 0, Math.PI * 2);
-      c.fill();
-      // oily sheen highlight
-      c.globalAlpha = 0.18 * fade;
-      c.fillStyle = '#5a4a7a';
+      if (p.ownerRig === 'SARGE') {
+        const pulse = 0.76 + 0.24 * Math.sin(this.time * 12 + p.id);
+        const fire = c.createRadialGradient(sx, sy, r * 0.08, sx, sy, r);
+        fire.addColorStop(0, `rgba(255,231,99,${0.78 * fade * pulse})`);
+        fire.addColorStop(0.42, `rgba(255,119,23,${0.58 * fade})`);
+        fire.addColorStop(0.82, `rgba(191,51,10,${0.32 * fade})`);
+        fire.addColorStop(1, 'rgba(120,20,0,0)');
+        c.fillStyle = fire;
+        c.beginPath(); c.ellipse(sx, sy, r, r * 0.62, 0, 0, Math.PI * 2); c.fill();
+        c.globalAlpha = 0.7 * fade;
+        c.strokeStyle = 'rgba(255,222,92,0.9)'; c.lineWidth = 2;
+        c.beginPath(); c.ellipse(sx, sy, r * 0.7, r * 0.42, 0, 0, Math.PI * 2); c.stroke();
+        c.globalAlpha = 0.28 * fade;
+        c.fillStyle = '#ffe26a';
+      } else {
+        const g = c.createRadialGradient(sx, sy, r * 0.1, sx, sy, r);
+        g.addColorStop(0, `rgba(30,22,18,${0.55 * fade})`);
+        g.addColorStop(0.7, `rgba(18,14,12,${0.4 * fade})`);
+        g.addColorStop(1, 'rgba(10,8,8,0)');
+        c.fillStyle = g;
+        c.beginPath(); c.ellipse(sx, sy, r, r * 0.62, 0, 0, Math.PI * 2); c.fill();
+        c.globalAlpha = 0.18 * fade;
+        c.fillStyle = '#5a4a7a';
+      }
       c.beginPath();
       c.ellipse(sx - r * 0.2, sy - r * 0.12, r * 0.4, r * 0.22, 0, 0, Math.PI * 2);
       c.fill();
@@ -14549,6 +14627,7 @@ export class Renderer {
       const _layout = computeRigSelectLayout(w, h, _order as string[], focusIndex);
       if (_layout.compact) {
         this.drawRigSelectCompact(_layout, _order, selectedId, confirmFlash, profile);
+        this.drawBundleRestoreButton();
         this.drawBackButton(false);
         this.drawRigUnlockFlash(unlockFlash);
         return;
@@ -14800,10 +14879,15 @@ export class Renderer {
     this.roundRect(c, layout.confirm.x, layout.confirm.y, layout.confirm.w, layout.confirm.h, 6); c.stroke();
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.font = `800 16px ${F.displayFont}`;
-    (c as any).letterSpacing = '2px';
+    const focusedId = order[Math.max(0, Math.min(order.length - 1, focusIndex))];
+    const paidLocked = (focusedId === 'SARGE' || focusedId === 'MASTODON') && this.isRigLocked(focusedId, profile);
+    c.font = `800 ${paidLocked ? 10.5 : 16}px ${F.displayFont}`;
+    (c as any).letterSpacing = paidLocked ? '0.5px' : '2px';
     c.fillStyle = '#FFE8A8';
-    c.fillText(selectedId ? 'EQUIP RIG' : 'CONFIRM (NO RIG)', layout.confirm.x + layout.confirm.w / 2, layout.confirm.y + layout.confirm.h / 2 + 1);
+    const confirmText = paidLocked ? 'BUY SARGE + MASTODON BUNDLE'
+      : ((focusedId === 'SARGE' || focusedId === 'MASTODON') && !selectedId ? `EQUIP ${focusedId}`
+        : (selectedId ? 'EQUIP RIG' : 'CONFIRM (NO RIG)'));
+    c.fillText(confirmText, layout.confirm.x + layout.confirm.w / 2, layout.confirm.y + layout.confirm.h / 2 + 1);
     (c as any).letterSpacing = '0px';
 
     c.fillStyle = 'rgba(20,20,20,0.7)';
@@ -14818,6 +14902,8 @@ export class Renderer {
 
     // Back button
     this.drawBackButton(false);
+
+    this.drawBundleRestoreButton();
 
     // === Secret-unlock flicker: black-to-red strobe over the whole screen ===
     if (unlockFlash > 0) {
@@ -14992,6 +15078,23 @@ export class Renderer {
     return '';
   }
 
+  /** Visible restore affordance; hit rectangle is mirrored in GameEngine.updateRigSelect. */
+  private drawBundleRestoreButton() {
+    const c = this.ctx;
+    const rect = { x: Math.max(8, this.canvas.width - 176), y: 12, w: 164, h: 30 };
+    c.save();
+    c.fillStyle = 'rgba(16,20,24,0.9)';
+    this.roundRect(c, rect.x, rect.y, rect.w, rect.h, 5); c.fill();
+    c.strokeStyle = 'rgba(255,183,3,0.75)'; c.lineWidth = 1.2;
+    this.roundRect(c, rect.x, rect.y, rect.w, rect.h, 5); c.stroke();
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.font = `700 10px ${FORGE_THEME.displayFont}`;
+    c.fillStyle = '#FFE8A8';
+    c.fillText('RESTORE PURCHASES', rect.x + rect.w / 2, rect.y + rect.h / 2 + 1);
+    c.restore();
+    c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+
   /** COMPACT rig-select carousel — one focused card, arrows, dots, buttons.
    *  Used for portrait + short-landscape; desktop keeps the row grid. */
   private drawRigSelectCompact(
@@ -15053,10 +15156,14 @@ export class Renderer {
     this.roundRect(c, cf.x, cf.y, cf.w, cf.h, 6); c.stroke();
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.font = `800 14px ${F.displayFont}`;
-    (c as any).letterSpacing = '1px';
+    const paidLocked = (id === 'SARGE' || id === 'MASTODON') && this.isRigLocked(id, profile);
+    c.font = `800 ${paidLocked ? 12 : 14}px ${F.displayFont}`;
+    (c as any).letterSpacing = paidLocked ? '0.5px' : '1px';
     c.fillStyle = '#FFE8A8';
-    c.fillText(selectedId ? 'EQUIP RIG' : 'CONFIRM', cf.x + cf.w / 2, cf.y + cf.h / 2 + 1);
+    const confirmText = paidLocked ? 'BUY BUNDLE'
+      : ((id === 'SARGE' || id === 'MASTODON') && !selectedId ? `EQUIP ${id}`
+        : (selectedId ? 'EQUIP RIG' : 'CONFIRM'));
+    c.fillText(confirmText, cf.x + cf.w / 2, cf.y + cf.h / 2 + 1);
     (c as any).letterSpacing = '0px';
     c.fillStyle = 'rgba(20,20,20,0.7)';
     this.roundRect(c, rm.x, rm.y, rm.w, rm.h, 6); c.fill();
