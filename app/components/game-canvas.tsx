@@ -4,7 +4,6 @@ import { useEffect, useRef, useCallback } from 'react';
 import { GameEngine } from '../game/game-engine';
 import type { GameStats } from '../game/types';
 import AdminUnlock from './admin-unlock';
-import GoreToggle from './gore-toggle';
 import MenuExit from './menu-exit';
 import StartGate from './start-gate';
 
@@ -36,8 +35,6 @@ export default function GameCanvas() {
   }, []);
 
   const bannerVisible = useCallback(() => !!engineRef.current?.isMainMenu, []);
-  const goreGet = useCallback(() => engineRef.current?.goreEnabled ?? true, []);
-  const goreSet = useCallback((on: boolean) => engineRef.current?.setGoreEnabled(on), []);
   const toolbarCode = useCallback((code: string) => !!engineRef.current?.submitHiddenCode(code), []);
   const menuExit = useCallback(() => engineRef.current?.exitToTitle(), []);
   const startGate = useCallback(() => engineRef.current?.requestStartFullscreen(), []);
@@ -91,7 +88,6 @@ export default function GameCanvas() {
       }}
     />
     <AdminUnlock isVisible={bannerVisible} onCode={toolbarCode} />
-    <GoreToggle isVisible={bannerVisible} getGore={goreGet} setGore={goreSet} />
     <MenuExit isVisible={bannerVisible} onExit={menuExit} />
     <StartGate onStart={startGate} />
     </>

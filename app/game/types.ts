@@ -460,9 +460,8 @@ export interface MolochState {
 
 // =====================================================
 // BLUE RIG — BULWARK
-// Dash + defense + crowd control. The Rail-Sword embeds, tethers a pack and
-// drags it into one pile; dashing the embed point cashes that pile in for
-// damage and stolen armour.
+// Dash + defense + crowd control. The Rail-Sword pulls enemies along its flight,
+// holds them around its planted point, then detonates when Bulwark dashes.
 // =====================================================
 
 /** Live Rail-Sword "CROWBAR" projectile / embed. Only one exists at a time. */
@@ -474,14 +473,11 @@ export interface RailSword {
   spin: number;             // in-flight tumble accumulator
   travelled: number;        // px flown (against RAIL_SWORD_RANGE)
   embedded: boolean;        // has it stuck yet?
-  groundEmbed: boolean;     // true when it stuck in ground/wall instead of an enemy (reduced pull)
-  embedEnemyId: number | null;
-  life: number;             // s remaining before the auto-retract
-  pullTimer: number;        // s of active drag remaining
-  pullRadius: number;
-  pullStrength: number;     // 1.0 on an enemy embed, 0.6 on a ground embed
-  followUpTimer: number;    // s left to dash the embed point
+  pullRadius: number;       // flight path capture radius
+  tetherRadius: number;     // planted tether footprint
+  pathHitIds: number[];     // enemies damaged once by this throw
   tetheredIds: number[];    // unique enemy ids caught by this throw (caps at RAIL_SWORD_MAX_TETHERS)
+  tetherOffsets: Array<{ id: number; x: number; y: number }>; // fixed positions around the planted point
   embedFlash: number;       // 0..1 impact flash decay (visual)
 }
 
@@ -503,7 +499,6 @@ export interface BulwarkState {
   stanceTimer: number;      // s held stationary (Anchor Stance)
   stanceActive: boolean;
   swordCd: number;
-  pulverizeFlash: number;   // 0..1 flash on a chargeless follow-up
   dashIFrame: number;       // s of BRACER DASH invulnerability remaining
   dashActive: boolean;      // a BRACER DASH is in flight (for the exit stagger)
 }
@@ -1130,6 +1125,7 @@ export interface Enemy extends Entity {
   burnDps: number;               // damage per second while burning
   burnTimer: number;             // seconds of burn remaining
   burnSpreadUsed: boolean;       // true once fire has spread to neighbours (no recursive spread)
+  hellforgeBurnTickTimer?: number; // Hellforge Q: seconds until its next discrete burn tick
   // ===== PACK / SWARM (Pack pass) =====
   packId?: number;               // >0 = member of a spawn pack (shared with siblings); 0/undefined = loner
   packIndex?: number;            // slot within the pack formation
@@ -1202,6 +1198,7 @@ export interface Bullet {
   hitWallIds: Set<number>;
   ricochet?: boolean;            // WRATH — true on a secondary round spawned by a Malice ricochet (won't chain again)
   incendiary?: boolean;          // WRATH — Hellstorm pellets in overdrive set targets alight
+  hellforgeIncendiary?: boolean; // Hellforge Q — applies its direct-hit-only burn
   isPellet?: boolean;            // Hellstorm shrapnel — render as a bright motion-trail streak
   streakLen?: number;            // per-pellet motion-trail length (px) for streak rendering
   isMgTracer?: boolean;          // Red Rig MG — the one visible bright tracer of a 3-round burst

@@ -69,6 +69,12 @@ import { ArenaTemplate, ARENA_TEMPLATES, pickArenaTemplate, getArenaTemplate, Mi
 
 // Slice 2 — how long a mission intel callout lingers on screen (seconds).
 const GC_INTEL_LIFE = 4.5;
+// ARCLIGHT — tuned primary and Overclock bonuses. Keep these independent of other rigs.
+const ARCLIGHT_CANNON_FIRE_RATE_MULT = 1.3;
+const ARCLIGHT_CANNON_DAMAGE_MULT = 1 / 1.3;
+const ARCLIGHT_OVERCLOCK_SPEED_BONUS = 0.25;
+const ARCLIGHT_OVERCLOCK_DASH_DISTANCE_MULT = 1.2;
+const ARCLIGHT_DASH_DISSOLVE_DURATION = 0.48;
 
 /** Phase 16 — a single "war council" room in the breach campaign: a sealed pocket
  *  of clustered foes walled off behind a material gate. Each escalating tier raises
@@ -253,6 +259,7 @@ export class GameEngine {
   // Phase 2 — mobile combat assist (auto-cannon proximity fire, opt-in via profile toggle)
   private assistTarget: Enemy | null = null;
   private _assistFirePrimary: boolean = false;
+  private _arclightPrimaryWasDown = false;
   // Sprint B: Infiltrator-spawned field objects
   infiltratorDecoys: InfiltratorDecoy[] = [];
   smokeFields: SmokeField[] = [];
@@ -272,6 +279,8 @@ export class GameEngine {
 
   // Transient additive muzzle lights (short-lived radial glows on weapon fire)
   private muzzleLights: { x: number; y: number; radius: number; timer: number; maxTimer: number; r: number; g: number; b: number }[] = [];
+  // ArcLight Overclock dash kills dissolve at the enemy's last position.
+  private arclightDashDissolves: { x: number; y: number; radius: number; angle: number; startedAt: number }[] = [];
 
   // SLICE L1 — juice layer: feedback event bus (Pass 2 audio/UI subscribe here,
   // read-only) + pooled casings/debris/sparks/flashes/cracks/wrecks/puffs.
@@ -279,25 +288,19 @@ export class GameEngine {
   private juiceFX = new JuiceFX();
   /** Session 71 — gore + weapon FX layers on top of JuiceFX (caps in GORE_FX). */
   private goreFX = new GoreFX();
-  /** Session 72 — player GORE toggle (localStorage tet_gore_v1). Off strips blood/flesh; tank parts, scorch, sparks stay. */
-  private goreOn = (() => { try { return typeof window === 'undefined' || window.localStorage.getItem('tet_gore_v1') !== '0'; } catch { return true; } })();
-  private static readonly GORE_ONLY_PRESETS = new Set(['GORE_HIT', 'GORE_DEATH', 'DEVOUR_GORE']);
-  private static readonly GORE_SAFE_COLORS = ['#CCCCCC', '#999999', '#DDDDDD', '#888888', '#FFFFFF'];
-  get goreEnabled(): boolean { return this.goreOn; }
-  setGoreEnabled(on: boolean) {
-    this.goreOn = on;
-    this.goreFX.setGore(on);
-    if (!on) this.goreSplats.length = 0;
-    try { window.localStorage.setItem('tet_gore_v1', on ? '1' : '0'); } catch { /* storage blocked */ }
+  /** Gore is permanently disabled. Keep its legacy storage key only for one-time cleanup. */
+  private static readonly GORE_ONLY_PRESETS = new Set([
+    'GORE_HIT', 'GORE_DEATH', 'GORE_CHUNKS', 'DEVOUR', 'DEVOUR_CHAIN', 'DEVOUR_GORE', 'DEVOUR_CRUNCH',
+    'DEVOUR_BONE', 'DASH_MULTIKILL', 'BLOODLUST_AMBIENT',
+  ]);
+  private presetColor(preset: { colors: string[] }, _presetKey: string, fallback: string): string {
+    return preset.colors[Math.floor(Math.random() * preset.colors.length)] ?? preset.colors[0] ?? fallback;
   }
-  /** Preset colour pick; with gore off, red/flesh tones in chunk presets swap to neutral debris. */
-  private presetColor(preset: { colors: string[] }, presetKey: string, fallback: string): string {
-    const pick = preset.colors[Math.floor(Math.random() * preset.colors.length)] ?? preset.colors[0] ?? fallback;
-    if (this.goreOn || (presetKey !== 'DEVOUR_CRUNCH' && presetKey !== 'GORE_CHUNKS')) return pick;
-    const S = GameEngine.GORE_SAFE_COLORS;
-    return S[Math.floor(Math.random() * S.length)];
+  private goreBlocked(presetKey: string): boolean { return GameEngine.GORE_ONLY_PRESETS.has(presetKey); }
+  private cleanGoreFallback(x: number, y: number, direction = 0, scale = 1) {
+    this.goreFX.flash(x, y, 10 * scale, 0.08, [255, 195, 125]);
+    this.goreFX.smoke(x, y, 2, direction, Math.PI * 2, 22, 0.45, 5 * scale, 16);
   }
-  private goreBlocked(presetKey: string): boolean { return !this.goreOn && GameEngine.GORE_ONLY_PRESETS.has(presetKey); }
   // SLICE N — Void Well hazard (pooled) + N6 negation hook state.
   private voidWells = new VoidWellSystem();
   // THE PIT: ONSLAUGHT (expansion slice 1) — rides the skirmish run pipeline.
@@ -412,10 +415,6 @@ export class GameEngine {
 
   // Saw-claw bite slashes (transient) — twin serrated arcs raked across the prey
   private biteSlashes: { x: number; y: number; angle: number; chain: number; timer: number; maxTimer: number }[] = [];
-  // Persistent gore-splatter decals painted on the floor where prey is devoured.
-  // The world literally gets marked by every kill — predation leaves a stain.
-  private goreSplats: { x: number; y: number; rot: number; size: number; chain: number; age: number; maxAge: number; seed: number }[] = [];
-  private static readonly GORE_SPLAT_MAX = 60; // hard cap — oldest culled first
   // Fading surface marks — bullet pocks + explosion scorches painted where shots
   // and blasts land. Short-to-medium lived; capped + oldest-culled for perf.
   public impactMarks: { x: number; y: number; rot: number; size: number; kind: 'POCK' | 'SCORCH'; age: number; maxAge: number }[] = [];
@@ -1091,7 +1090,7 @@ export class GameEngine {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    this.goreFX.setGore(this.goreOn);
+    try { window.localStorage.removeItem('tet_gore_v1'); } catch { /* storage blocked */ }
     // PERF SWEEP — opaque backing store. The game paints every pixel every frame
     // (r.clear() fills the whole canvas), so an alpha channel only costs the
     // compositor a per-frame blend against the page. alpha:false lets the browser
@@ -3589,16 +3588,18 @@ export class GameEngine {
 
   /** INTEGRITY sigil — dash-attack shockwave. Detonates an AoE burst at (x,y),
    *  damaging every enemy in radius. Called only from the dash-kill path. */
-  private triggerIntegrityDetonation(x: number, y: number) {
+  private triggerIntegrityDetonation(x: number, y: number, showEffects = true) {
     const radius = this.sigilDashDetonationRadius();
     if (radius <= 0) return;
     const dmg = this.sigilDashDetonationDamage();
-    // VFX + juice — reuse the warhead blast visual, tinted by the ring itself
-    this.spawnParticlesAt(x, y, 'WARHEAD_BLAST');
-    this.spawnParticlesAt(x, y, 'DEVOUR_SPARKS');
-    this.triggerShake(7, 0.25);
-    this.triggerHitstop(GC.WARHEAD_HITSTOP);
-    this.warheadBlasts.push({ x, y, timer: 0.4, maxTimer: 0.4, radius, variant: 'MICRO' });
+    // Keep the gameplay blast, but ArcLight Overclock uses only its local dissolve visual.
+    if (showEffects) {
+      this.spawnParticlesAt(x, y, 'WARHEAD_BLAST');
+      this.spawnParticlesAt(x, y, 'DEVOUR_SPARKS');
+      this.triggerShake(7, 0.25);
+      this.triggerHitstop(GC.WARHEAD_HITSTOP);
+      this.warheadBlasts.push({ x, y, timer: 0.4, maxTimer: 0.4, radius, variant: 'MICRO' });
+    }
     for (const e of this.enemies) {
       if (!e.alive) continue;
       const dx = e.x - x;
@@ -3607,7 +3608,7 @@ export class GameEngine {
       if (dist > radius + e.radius) continue;
       this.applyEnemyDamage(e, dmg);
       e.hitFlashTimer = GC.HIT_FLASH_DURATION;
-      this.spawnDamageNumber(e.x, e.y - e.radius, dmg, true, false);
+      if (showEffects) this.spawnDamageNumber(e.x, e.y - e.radius, dmg, true, false);
       if (e.hp <= 0) this.creditEnemyKill(e);
     }
   }
@@ -3670,8 +3671,8 @@ export class GameEngine {
 
   /** Per-rig HUD weapon readout. Every rig shows its TRUE kit — this replaces the
    *  old "everyone shows MALICE + HELLSTORM" panel that lied for PACKHUNTER / BEHEMOTH
-   *  / DEATHBLOSSOM / BLACK / THORN. Cannon rigs (BLUE/YELLOW/RED/REVENANT) keep the
-   *  standard readout. */
+   *  / DEATHBLOSSOM / BLACK / THORN. Cannon rigs keep the standard readout unless
+   *  their secondary effect is passive (REVENANT). */
   /** Ordnance [E] pips for the reticle — same data the old corner row used. */
   private getReticleOrdnance(): { ammo: number; cap: number; charge: number; color: string } | null {
     if (!this.getHudWeaponInfo().showPowerRow) return null;
@@ -3730,14 +3731,14 @@ export class GameEngine {
         hint: '[LMB] SMG   [RMB] Flare   [Q] Whiteout',
       };
     }
-    // TYPHON LEGENDARY — wide thorn arc on LMB, violet aura on held RMB (no ordnance).
+    // TYPHON LEGENDARY — wide thorn arc on LMB; its violet aura is passive.
     if (m.typhon) {
       return {
         primaryLabel: '◉ THORN ARC [LMB]', primaryColor: '#9B5CFF',
-        secondaryLabel: '◉ VIOLET AURA [HOLD RMB]', secondaryColor: '#C9A2FF',
-        subline: 'Anchored while an aura burns — the wells cannot take you', sublineColor: 'rgba(200,160,255,0.85)',
+        secondaryLabel: null, secondaryColor: '#C9A2FF',
+        subline: 'Passive violet aura anchors you against the wells', sublineColor: 'rgba(200,160,255,0.85)',
         showPowerRow: false, showShellRow: false,
-        hint: '[LMB] Thorn Arc   [RMB] Violet Aura   [Q] Personal Wormhole',
+        hint: '[LMB] Thorn Arc   [Q] Personal Wormhole',
       };
     }
     // THORN — fused bullet-hell primary, no cannon, no separate shotgun, Q = Rail Rose.
@@ -3797,7 +3798,17 @@ export class GameEngine {
         hint: '[LMB] Cannon   [RMB] Laser Prospo   [E] Munitions   [Q] Bullet Hell Burn',
       };
     }
-    // STANDARD — BLUE / YELLOW / RED / REVENANT: MALICE cannon + HELLSTORM shotgun.
+    // REVENANT — possession aura is passive; only the cannon is a direct weapon.
+    if (m.revenant) {
+      return {
+        primaryLabel: cannon, primaryColor: wm?.uiColor ?? '#fff',
+        secondaryLabel: null, secondaryColor: wh?.uiColor ?? '#fff',
+        subline: 'Passive possession aura marks nearby prey', sublineColor: 'rgba(200,150,255,0.85)',
+        showPowerRow: true, showShellRow: false,
+        hint: '[LMB] Cannon   [E] Munitions   [Q] Spectral Shotguns',
+      };
+    }
+    // STANDARD — BLUE / YELLOW / RED: MALICE cannon + HELLSTORM shotgun.
     return {
       primaryLabel: cannon, primaryColor: wm?.uiColor ?? '#fff',
       secondaryLabel: shells, secondaryColor: wh?.uiColor ?? '#fff',
@@ -3835,11 +3846,9 @@ export class GameEngine {
     if (this.rigMods.bulwark) {
       const bst = this.bulwarkRig;
       const sw = this.railSword;
-      const embedded = sw.active && sw.embedded && sw.followUpTimer > 0;
+      const embedded = sw.active && sw.embedded;
       return {
-        label: embedded
-          ? (bst.charge >= GC.MAELSTROM_CHARGE_REQUIRED ? 'DASH EMBED — SHRED' : 'DASH EMBED — PULVERIZE')
-          : 'RAIL-SWORD [Q]',
+        label: embedded ? 'DASH TO DETONATE' : 'RAIL-SWORD [Q]',
         cooldown: Math.max(0, bst.swordCd),
         maxCooldown: this.rigMods.bulwark.railSwordCooldownSec,
         accent: embedded ? '#00CCFF' : '#0088FF',
@@ -4308,7 +4317,6 @@ export class GameEngine {
     this.bullets = [];
     this.particles = [];
     this.treadStamps = []; this.treadLastX = 0; this.treadLastY = 0;
-    this.goreSplats = [];
     this.impactMarks = [];
     this.juiceFX.reset();
     this.goreFX.reset();
@@ -5148,7 +5156,6 @@ export class GameEngine {
     this.triggerShake(14, 0.5);
     this.audio.playBassHaptic(1, 0);
     this.spawnParticlesAt(b.x, b.y, 'WAVE_CLEAR');
-    this.spawnGoreSplat(b.x, b.y, 3, 2.2);
     this.telemetry('skirmish_beast_slain', { tier: this.skirmTier, n: this.skirmBeastKills });
   }
 
@@ -5296,7 +5303,6 @@ export class GameEngine {
     this.bullets = [];
     this.particles = [];
     this.treadStamps = []; this.treadLastX = 0; this.treadLastY = 0;
-    this.goreSplats = [];
     this.impactMarks = [];
     this.juiceFX.reset();
     this.goreFX.reset();
@@ -5476,7 +5482,6 @@ export class GameEngine {
     this.bullets = [];
     this.particles = [];
     this.treadStamps = []; this.treadLastX = 0; this.treadLastY = 0;
-    this.goreSplats = [];
     this.impactMarks = [];
     this.juiceFX.reset();
     this.goreFX.reset();
@@ -5613,7 +5618,6 @@ export class GameEngine {
     this.bullets = [];
     this.particles = [];
     this.treadStamps = []; this.treadLastX = 0; this.treadLastY = 0;
-    this.goreSplats = [];
     this.impactMarks = [];
     this.juiceFX.reset();
     this.goreFX.reset();
@@ -5873,7 +5877,6 @@ export class GameEngine {
     this.bullets = [];
     this.particles = [];
     this.treadStamps = []; this.treadLastX = 0; this.treadLastY = 0;
-    this.goreSplats = [];
     this.impactMarks = [];
     this.juiceFX.reset();
     this.goreFX.reset();
@@ -7074,7 +7077,9 @@ export class GameEngine {
       }
       if (this._playerInOil) speedMult *= 0.55; // THE BASTION — burning oil slows the player
       if (this.wireTrackBuff > 0) speedMult *= GC.WIRE_TRACK_BUFF_SPEED; // WIRE-TRACK gadget speed boost
-      if (this.overclockTimer > 0) speedMult *= 1 + GC.OVERCLOCK_SPEED_BONUS; // universal F OVERCLOCK
+      if (this.overclockTimer > 0) {
+        speedMult *= 1 + (this.rigMods.arclight ? ARCLIGHT_OVERCLOCK_SPEED_BONUS : GC.OVERCLOCK_SPEED_BONUS);
+      }
       if (this.rigMods.deathblossom && this.dbBoostActive) speedMult *= this.rigMods.deathblossom.boostSpeedMult; // SUPPORT SURGE
       // SLICE N3 — VOID WELL slow field (skipped entirely while VoidAnchor holds — N6).
       const voidS = this.isVoidAnchored() ? null : this.voidWells.sampleAt(p.x, p.y, false);
@@ -7501,6 +7506,9 @@ export class GameEngine {
             p.dashSpeed = GC.PLAYER_DASH_SPEED * impulseScale * (1 + speedBonus);
             if (p.isRampage) p.dashSpeed *= GC.RAMPAGE_DASH_SPEED_MULT;
             p.dashTimer = p.dashDuration * (1 + durBonus);
+            if (this.rigMods.arclight && this.overclockTimer > 0) {
+              p.dashSpeed *= ARCLIGHT_OVERCLOCK_DASH_DISTANCE_MULT;
+            }
             p.lastDashTime = this.gameTime;
             // Chain Multiplier: every dash feeds the chain
             p.chainMultiplier = Math.min(GC.CHAIN_MULT_CAP, p.chainMultiplier + GC.CHAIN_MULT_PER_DASH);
@@ -7702,9 +7710,16 @@ export class GameEngine {
   private tickBurnDOT(e: Enemy, dt: number) {
     if (!e.burning) return;
     e.burnTimer -= dt;
-    // Apply DPS tick
-    const tick = e.burnDps * dt;
-    this.applyEnemyDamage(e, tick);
+    // Hellforge's Q burn uses fixed, direct-hit-only ticks; other burns retain DPS behavior.
+    if (e.hellforgeBurnTickTimer !== undefined) {
+      e.hellforgeBurnTickTimer -= dt;
+      while (e.hellforgeBurnTickTimer <= 0 && e.burnTimer > 0 && e.hp > 0) {
+        this.applyEnemyDamage(e, GC.HELLFORGE_Q_BURN_DAMAGE_PER_TICK);
+        e.hellforgeBurnTickTimer += GC.HELLFORGE_Q_BURN_TICK_RATE;
+      }
+    } else {
+      this.applyEnemyDamage(e, e.burnDps * dt);
+    }
     // Periodic fire VFX
     if (Math.random() < dt / GC.BURN_PARTICLE_INTERVAL) {
       this.spawnParticlesAt(e.x + (Math.random() - 0.5) * e.radius, e.y + (Math.random() - 0.5) * e.radius, 'ENEMY_HIT');
@@ -7733,6 +7748,7 @@ export class GameEngine {
     // Burn kill — route through the centralized kill path
     if (e.hp <= 0) {
       e.burning = false;
+      e.hellforgeBurnTickTimer = undefined;
       this.creditEnemyKill(e);
       return;
     }
@@ -7740,6 +7756,7 @@ export class GameEngine {
     if (e.burnTimer <= 0) {
       e.burning = false;
       e.burnDps = 0;
+      e.hellforgeBurnTickTimer = undefined;
     }
   }
 
@@ -7953,6 +7970,7 @@ export class GameEngine {
 
   private checkDevourDuringDash() {
     const p = this.player;
+    const arclightOverclockDash = !!this.rigMods.arclight && this.overclockTimer > 0;
     if (this.rigMods.bruiser) { this.bruiserDashRam(); return; } // BRUISER — ram, no bite
     for (const e of this.enemies) {
       if (!e.alive) continue;
@@ -8001,16 +8019,20 @@ export class GameEngine {
         if (fireCrack) {
           // Hull-piercing devour: bonus score, extra gore + screen kick.
           p.score += this.diffScore(Math.round(GC.SCORE_BASE_KILL * GC.FIRE_CHARGE_MULTIPLIER));
-          this.triggerShake(13, 0.28);
-          this.spawnChunkParticles(e.x, e.y, 'GORE_CHUNKS');
-          this.spawnParticlesAt(e.x, e.y, 'DEVOUR_CRUNCH');
+          if (!arclightOverclockDash) {
+            this.triggerShake(13, 0.28);
+            this.spawnChunkParticles(e.x, e.y, 'GORE_CHUNKS');
+            this.spawnParticlesAt(e.x, e.y, 'DEVOUR_CRUNCH');
+          }
           this.addKillNotification('🔥 HULL CRACKED', GC.PALETTE_ENERGY);
         }
-        this.devourEnemy(e);
+        this.devourEnemy(e, arclightOverclockDash);
         // C11 — impact-frame freeze on dash-kill contact for crunch feel
-        this.triggerHitstop(GC.DASH_KILL_HITSTOP);
-        this.goreDashKill(e.x, e.y, e.radius, p.angle, false);
-        this.juiceBus.emit('dashKill', e.x, e.y, p.angle, 0, e.type, e.radius);
+        if (!arclightOverclockDash) {
+          this.triggerHitstop(GC.DASH_KILL_HITSTOP);
+          this.goreDashKill(e.x, e.y, e.radius, p.angle, false);
+          this.juiceBus.emit('dashKill', e.x, e.y, p.angle, 0, e.type, e.radius);
+        }
       }
     }
   }
@@ -8201,7 +8223,7 @@ export class GameEngine {
     }
   }
 
-  private devourEnemy(enemy: Enemy) {
+  private devourEnemy(enemy: Enemy, arclightOverclockDash = false) {
     // Final invariant: no player-side bite/finisher can consume a boss above 7% HP.
     if (this.isBossEnemy(enemy) && !this.isBossExecutionReady(enemy)) return;
     const p = this.player;
@@ -8210,10 +8232,11 @@ export class GameEngine {
     // coming (UNAWARE/SUSPICIOUS) is the predator payoff — bigger reward.
     const wasAmbush = enemy.type !== EnemyType.JENNIFER && enemy.awareness <= Awareness.SUSPICIOUS;
     const ambushElite = wasAmbush && this.isEliteType(enemy.type);
+    if (arclightOverclockDash) this.addArclightDashDissolve(enemy);
     enemy.alive = false;
     enemy.hp = 0;
     this.maybeAwardKeyFragment(enemy);
-    this.audio.playJawsClamp(); // Trigger B — jaws clamp shut on enemy contact
+    if (!arclightOverclockDash) this.audio.playJawsClamp(); // Trigger B — jaws clamp shut on enemy contact
     this.enemiesKilled++;
     this.bumpRigStat('totalKills');
     this.addSkirmishKillThreat(enemy.type);
@@ -8259,7 +8282,7 @@ export class GameEngine {
     p.hp = Math.min(p.maxHp, p.hp + healAmount);
 
     // Damage number for heal
-    this.spawnDamageNumber(p.x, p.y - 15, healAmount, false, true);
+    if (!arclightOverclockDash) this.spawnDamageNumber(p.x, p.y - 15, healAmount, false, true);
 
     // REVENANT predation — lifesteal + Overdrive extension on the devour kill.
     this.applyRevenantKill();
@@ -8294,50 +8317,51 @@ export class GameEngine {
     this.addKillNotification(`DEVOUR +${devourScore}${chainLabel}`, p.chainCount >= 3 ? '#FFD700' : '#EF4444');
 
     // Screen shake — stronger devour shake
-    this.triggerShake(GC.DEVOUR_SHAKE, GC.SHAKE_DURATION);
+    if (!arclightOverclockDash) this.triggerShake(GC.DEVOUR_SHAKE, GC.SHAKE_DURATION);
 
     // Hitstop — stronger devour hitstop
-    this.triggerHitstop(GC.DEVOUR_HITSTOP);
+    if (!arclightOverclockDash) this.triggerHitstop(GC.DEVOUR_HITSTOP);
 
     // SLICE L1.11 — THE BITE: punch-in + camera drop + chunk burst (the freeze is the
     // DEVOUR_HITSTOP above; the jaw/chomp is the existing maw snap + bite slash below).
-    if (!this._bruiserNoChomp) {
+    if (!this._bruiserNoChomp && !arclightOverclockDash) {
       const B = JUICE.bite;
       const eliteBite = this.isEliteType(enemy.type) || enemy.type === EnemyType.JENNIFER;
       this.bitePunch = Math.max(this.bitePunch, eliteBite ? B.punchElite : B.punch);
       this.juiceFX.drop(eliteBite ? JUICE.cameraDrop.devourElite : JUICE.cameraDrop.devour);
-      this.juiceFX.burst(enemy.x, enemy.y, eliteBite ? B.chunksElite : B.chunks, B.chunkSpeed, B.chunkLife,
-        this.goreOn ? JUICE.impacts.fleshRgb : JUICE.death.debrisRgb, eliteBite ? 6 : 4);
       this.juiceBus.emit('devour', enemy.x, enemy.y, Math.atan2(enemy.y - p.y, enemy.x - p.x), 0, enemy.type, enemy.radius);
     }
 
     // Maw snap open (BRUISER ram kills skip the chomp)
-    if (!this._bruiserNoChomp) {
+    if (!this._bruiserNoChomp && !arclightOverclockDash) {
       p.mawTargetOpen = GC.MAW_DEVOUR_OPEN;
       p.mawOpenAmount = GC.MAW_DEVOUR_OPEN; // Instant snap
     }
 
     // Enhanced particles — devour + crunch + GORE + sparks
-    const presetKey = p.chainCount >= 2 ? 'DEVOUR_CHAIN' : 'DEVOUR';
-    this.spawnParticlesAt(enemy.x, enemy.y, presetKey);
-    this.spawnParticlesAt(enemy.x, enemy.y, 'DEVOUR_CRUNCH');
-    this.spawnParticlesAt(enemy.x, enemy.y, 'DEVOUR_GORE');
-    this.spawnParticlesAt(enemy.x, enemy.y, 'DEVOUR_SPARKS');
-    this.spawnChunkParticles(enemy.x, enemy.y, 'DEVOUR_BONE');
+    if (!arclightOverclockDash) {
+      const presetKey = p.chainCount >= 2 ? 'DEVOUR_CHAIN' : 'DEVOUR';
+      this.spawnParticlesAt(enemy.x, enemy.y, presetKey);
+      this.spawnParticlesAt(enemy.x, enemy.y, 'DEVOUR_CRUNCH');
+      this.spawnParticlesAt(enemy.x, enemy.y, 'DEVOUR_GORE');
+      this.spawnParticlesAt(enemy.x, enemy.y, 'DEVOUR_SPARKS');
+      this.spawnChunkParticles(enemy.x, enemy.y, 'DEVOUR_BONE');
+    }
 
     // Saw-claw rake slash — twin serrated arcs in the bite direction
-    if (!this._bruiserNoChomp) this.biteSlashes.push({
+    if (!this._bruiserNoChomp && !arclightOverclockDash) this.biteSlashes.push({
       x: enemy.x, y: enemy.y,
       angle: Math.atan2(enemy.y - p.y, enemy.x - p.x),
       chain: p.chainCount, timer: 0.22, maxTimer: 0.22,
     });
 
     // Leave a permanent gore stain where the prey was consumed — elites bleed bigger.
-    this.spawnGoreSplat(enemy.x, enemy.y, p.chainCount, this.isEliteType(enemy.type) ? 1.5 : 1);
 
-    this.audio.playDevour(p.chainCount);
-    this.audio.playJawsConsume(p.chainCount); // Trigger C — successful consume/devour SFX
-    this.emitNoise(enemy.x, enemy.y, GC.NOISE_DEVOUR); // wet crunch carries to nearby prey
+    if (!arclightOverclockDash) {
+      this.audio.playDevour(p.chainCount);
+      this.audio.playJawsConsume(p.chainCount); // Trigger C — successful consume/devour SFX
+      this.emitNoise(enemy.x, enemy.y, GC.NOISE_DEVOUR); // wet crunch carries to nearby prey
+    }
 
     // Track dash kills for multikill slow-mo + sigil metrics
     if (p.isDashing) {
@@ -8345,7 +8369,7 @@ export class GameEngine {
       this.runDashKills++;
       this.bumpRigStat('dashKills');
       // INTEGRITY sigil — dash-attack shockwave detonation at the kill site.
-      this.triggerIntegrityDetonation(enemy.x, enemy.y);
+      this.triggerIntegrityDetonation(enemy.x, enemy.y, !arclightOverclockDash);
       // ===== DASH-KILL REFUND (Momentum Pivot) — NEVER BREAK THIS =====
       // On dash kill: momentum preserved, speed boost, cooldown refund (diminishing per streak),
       // chain mult bump, heat feed, FOV kick, forward gore VFX.
@@ -8366,7 +8390,7 @@ export class GameEngine {
       // ===== DASH-CHAIN FEEDBACK (Dash-Chain pass) =====
       // Every consecutive dash>kill link escalates: rising audio ladder, banner from x2 up,
       // extra punch/shake at milestone links so a long chain feels increasingly unhinged.
-      this.audio.playDashChain(p.dashKillStreak);
+      if (!arclightOverclockDash) this.audio.playDashChain(p.dashKillStreak);
       if (p.dashKillStreak >= 2) {
         const tier = Math.min(p.dashKillStreak, 8);
         const chainCol = tier >= 6 ? '#FF3B30' : tier >= 4 ? '#FFB703' : '#39ff8a';
@@ -8374,9 +8398,11 @@ export class GameEngine {
                     : tier >= 4 ? `BLOOD CHAIN x${p.dashKillStreak}`
                     : `DASH CHAIN x${p.dashKillStreak}`;
         this.addKillNotification(label, chainCol);
-        this.triggerShake(3 + tier * 0.9, 0.09);
-        this.dashKillPunch = Math.max(this.dashKillPunch, GC.DASH_KILL_ZOOM_ELITE * (0.5 + tier * 0.1));
-        this.spawnParticlesAt(enemy.x, enemy.y, 'DASH_MULTIKILL');
+        if (!arclightOverclockDash) {
+          this.triggerShake(3 + tier * 0.9, 0.09);
+          this.dashKillPunch = Math.max(this.dashKillPunch, GC.DASH_KILL_ZOOM_ELITE * (0.5 + tier * 0.1));
+          this.spawnParticlesAt(enemy.x, enemy.y, 'DASH_MULTIKILL');
+        }
       }
       // Chain multiplier bonus on dash kill
       p.chainMultiplier = Math.min(GC.CHAIN_MULT_CAP, p.chainMultiplier + GC.DASH_KILL_CHAIN_BONUS);
@@ -8384,18 +8410,18 @@ export class GameEngine {
       // Heat feed — dash kills stoke the overdrive furnace
       p.heat = Math.min(GC.HEAT_CRITICAL, p.heat + GC.DASH_KILL_HEAT_ADD);
       // FOV kick — sharp camera shake burst
-      this.triggerShake(5, GC.DASH_KILL_FOV_KICK_DUR);
+      if (!arclightOverclockDash) this.triggerShake(5, GC.DASH_KILL_FOV_KICK_DUR);
       // Forward gore VFX at kill site
-      this.spawnParticlesAt(enemy.x, enemy.y, 'DEVOUR_GORE');
+      if (!arclightOverclockDash) this.spawnParticlesAt(enemy.x, enemy.y, 'DEVOUR_GORE');
       // Cinematic zoom-punch — reserved for worthy prey so fodder chains never strobe.
-      if (enemy.type === EnemyType.JENNIFER) {
+      if (!arclightOverclockDash && enemy.type === EnemyType.JENNIFER) {
         this.dashKillPunch = Math.max(this.dashKillPunch, GC.DASH_KILL_ZOOM_APEX);
         this.dashKillPunchApex = true;
         this.audio.playDashKillBite();
         // Build 2 — Emotion Frame on apex dash-devour
         const killAngle = Math.atan2(enemy.y - p.y, enemy.x - p.x);
         this.triggerEmotionFrame(enemy.type, killAngle);
-      } else if (enemy.type === EnemyType.INFILTRATOR || enemy.type === EnemyType.BRUTE || enemy.type === EnemyType.ARTILLERY) {
+      } else if (!arclightOverclockDash && (enemy.type === EnemyType.INFILTRATOR || enemy.type === EnemyType.BRUTE || enemy.type === EnemyType.ARTILLERY)) {
         this.dashKillPunch = Math.max(this.dashKillPunch, GC.DASH_KILL_ZOOM_ELITE);
         this.dashKillPunchApex = false;
         this.audio.playDashKillBite();
@@ -8405,16 +8431,19 @@ export class GameEngine {
       }
       // Multikill check
       if (this.dashKillCount >= GC.DASH_MULTIKILL_THRESHOLD) {
-        this.triggerSlowmo();
-        this.spawnParticlesAt(enemy.x, enemy.y, 'DASH_MULTIKILL');
-        this.audio.playMultikill();
+        if (!arclightOverclockDash) this.triggerSlowmo();
+        if (!arclightOverclockDash) {
+          this.spawnParticlesAt(enemy.x, enemy.y, 'DASH_MULTIKILL');
+          this.audio.playMultikill();
+        }
         this.addKillNotification(`MULTIKILL x${this.dashKillCount}`, '#FFFFFF');
       }
     }
 
-    // Scrap drop — devour kills always drop scrap for shotgun ammo
+    // Scrap drop — keep the pickup, but don't add its spawn particle over ArcLight's
+    // Overclock hard-light dissolve.
     if (Math.random() < GC.SCRAP_DROP_CHANCE) {
-      this.spawnScrap(enemy.x, enemy.y);
+      this.spawnScrap(enemy.x, enemy.y, arclightOverclockDash);
     }
 
     // HEAT VENT — devouring while overheated clears the pending stagger
@@ -8424,28 +8453,34 @@ export class GameEngine {
       p.heat = GC.HEAT_SAVE_RELIEF;
       this.audio.playHeatVent();
       this.addKillNotification('HEAT VENTED', '#00E5FF');
-      this.spawnParticlesAt(p.x, p.y, 'OVERDRIVE_AMBIENT');
+      if (!arclightOverclockDash) this.spawnParticlesAt(p.x, p.y, 'OVERDRIVE_AMBIENT');
       this.telemetry('heat_vent', { via: 'devour' });
     }
 
     // Infiltrator devour — high-value elite payoff (layered on top of devour score)
     if (enemy.type === EnemyType.INFILTRATOR) {
       p.score += this.diffScore(GC.INFILTRATOR_SCORE);
-      this.spawnParticlesAt(enemy.x, enemy.y, 'INFILTRATOR_DEATH');
-      this.audio.playInfiltratorDeath();
+      if (!arclightOverclockDash) {
+        this.spawnParticlesAt(enemy.x, enemy.y, 'INFILTRATOR_DEATH');
+        this.audio.playInfiltratorDeath();
+      }
       this.addKillNotification(`INFILTRATOR DEVOURED +${GC.INFILTRATOR_SCORE}`, '#FFD700');
-      this.triggerShake(10, 0.3);
+      if (!arclightOverclockDash) this.triggerShake(10, 0.3);
       this.telemetry('infiltrator_devoured', { chain: p.chainCount });
     }
 
     // Jennifer devour — apex-tier payoff, massive score + chain boost
     if (enemy.type === EnemyType.JENNIFER) {
       p.score += this.diffScore(GC.JENNIFER_SCORE);
-      this.spawnParticlesAt(enemy.x, enemy.y, 'JENNIFER_DEATH');
-      this.audio.playJenniferDeath();
+      if (!arclightOverclockDash) {
+        this.spawnParticlesAt(enemy.x, enemy.y, 'JENNIFER_DEATH');
+        this.audio.playJenniferDeath();
+      }
       this.addKillNotification(`APEX DEVOURED +${GC.JENNIFER_SCORE}`, '#FFD700');
-      this.triggerShake(14, 0.4);
-      this.triggerHitstop(0.1);
+      if (!arclightOverclockDash) {
+        this.triggerShake(14, 0.4);
+        this.triggerHitstop(0.1);
+      }
       this.telemetry('jennifer_devoured', { chain: p.chainCount });
     }
 
@@ -8453,7 +8488,7 @@ export class GameEngine {
     this.onAggressionKill(enemy.elite || enemy.type !== EnemyType.FODDER, true);
     // Phase 33 — scarce ordnance reload drops on elite/apex devours too
     this.maybeDropPowerAmmo(enemy);
-    this.eliteKillPayout(enemy);
+    this.eliteKillPayout(enemy, !arclightOverclockDash);
   }
 
   // ========================
@@ -9007,12 +9042,15 @@ export class GameEngine {
   private handleShooting() {
     const p = this.player;
     const inp = this.input.state;
+    const arclight = !!this.rigMods.arclight;
+    const arclightPress = inp.mouseDown && !this._arclightPrimaryWasDown;
+    this._arclightPrimaryWasDown = inp.mouseDown;
     if (p.isStaggered) return;
     // Left click — always fires MALICE (Main Cannon). Auto-assist can also request
     // a primary shot when enabled and the player is not manually firing.
     // PackHunter has NO main cannon — only shotgun + ordnance.
     // BEHEMOTH has NO main cannon — LMB spins up the heavy minigun (updateBehemoth).
-    if ((!inp.mouseDown && !this._assistFirePrimary) || p.isDashing || this.rigMods.packhunter || this.rigMods.behemoth || this.rigMods.deathblossom) return;
+    if ((!inp.mouseDown && (!this._assistFirePrimary || arclight)) || (arclight && !arclightPress) || p.isDashing || this.rigMods.packhunter || this.rigMods.behemoth || this.rigMods.deathblossom) return;
     // THORN fires its combined bullet-hell primary instead of the main cannon.
     if (this.rigMods.thorn) { this.fireThornBulletHell(); return; }
     // JACKAL — LMB punches a slow, piercing RAIL shot (no main cannon on this hull).
@@ -9091,8 +9129,8 @@ export class GameEngine {
       if (!this.input.state.keys['e']) this._munitionsFired = false;
       return;
     }
-    // ORDNANCE lives on [E] for every rig (edge-triggered) — RMB is now secondary-only,
-    // so held-RMB rigs (aura / surge / possession) never conflict with munitions.
+    // ORDNANCE lives on [E] for every rig (edge-triggered); active RMB secondaries
+    // stay separate, while Revenant and Typhon no longer bind RMB to their auras.
     const eDown = !!this.input.state.keys['e'];
     if (eDown && !this._munitionsFired && !this.chompActive && !this.rigMods.bruiser) { // BRUISER: zero ranged ordnance
       this._munitionsFired = true;
@@ -9107,7 +9145,7 @@ export class GameEngine {
       this._munitionsFired = false;
     }
     const rmb = this.input.state.rightMouseDown;
-    if (rmb) {
+    if (rmb && !this.rigMods.typhon && !this.rigMods.revenant) {
       this._rightHoldTimer += dt;
       // BLACK rig swaps the shotgun slot for the LASER PROSPO (hitscan cone).
       {
@@ -9118,12 +9156,10 @@ export class GameEngine {
         else if (this.rigMods.jackal) { /* JACKAL — no shotgun; the permanent flank drone replaces it */ }
         else if (this.rigMods.hydra) { if (this.hydraHeavyCd <= 0) this.fireHydraHeavyCannons(); }
         else if (this.rigMods.monsoon) this.fireMonsoonSonic();
-        else if (this.rigMods.typhon) { /* TYPHON — RMB holds the violet aura (driven in updateTyphon) */ }
         else if (this.rigMods.wulf) this.fireWulfShotgun();
         else if (this.rigMods.frost) { /* FROST — RMB press launches a flare (edge-triggered in updateFrost) */ }
         else if (this.rigMods.baseline || this.rigMods.scrapheap) { /* Light Spear / saw blades — edge-triggered in their update */ }
         else if (this.rigMods.bruiser) { /* BRUISER — RMB holds the side saws (updateBruiser) */ }
-        else if (this.rigMods.revenant) { /* REVENANT — RMB holds the possession aura (updateRevenant) */ }
         else this.fireHellstorm();
       }
     } else {
@@ -9226,7 +9262,8 @@ export class GameEngine {
     this.mgIntraBurstTimer = 0;               // first round fires immediately
     this._mgBurstCold = this.mgTimeSinceBurst >= 2.0;
     this.mgTimeSinceBurst = 0;
-    this.mgHeat = Math.min(GC.MG_MAX_HEAT, this.mgHeat + GC.MG_HEAT_PER_BURST);
+    const heatPerBurst = this.rigMods.hellforge?.twinCannon ? GC.HELLFORGE_Q_HEAT_PER_BURST : GC.MG_HEAT_PER_BURST;
+    this.mgHeat = Math.min(GC.MG_MAX_HEAT, this.mgHeat + heatPerBurst);
     this.audio.playMgBurst();                 // one descending "brrrt" per burst
   }
 
@@ -9302,6 +9339,7 @@ export class GameEngine {
         hitWallIds: new Set(),
         isMgTracer: isTracer,
         mgInvisible: !isTracer,
+        hellforgeIncendiary: twin,
         streakLen: isFifthTracer ? GC.MG_TRACER_STREAK : undefined,
       };
       this.bullets.push(bullet);
@@ -9323,7 +9361,7 @@ export class GameEngine {
     this.spawnParticlesAt(muzzleX, muzzleY, 'MALICE_MUZZLE');
     p.recoilX = -Math.cos(p.angle) * 3;
     p.recoilY = -Math.sin(p.angle) * 3;
-    this.juiceFire('MG', muzzleX, muzzleY, p.angle);
+    this.juiceFire(twin ? 'HELLFORGE_MG' : 'MG', muzzleX, muzzleY, p.angle);
     this.triggerShake(4, 0.08);
     this.emitNoise(p.x, p.y, GC.NOISE_MALICE);
   }
@@ -9331,19 +9369,26 @@ export class GameEngine {
   // ===== YELLOW RIG — TACTICAL GRENADE LAUNCHER (EMP/stun support, Q) =====
   // =====================================================
   // BLUE RIG — "BULWARK"
-  // Dash + defense + crowd control. The Rail-Sword "CROWBAR" embeds, tethers a
-  // pack and drags it into one pile; dashing that embed point inside the
-  // follow-up window cashes the pile in — MAELSTROM SHRED with a full charge,
-  // PULVERIZE without one. Defense is earned from carnage, never passive.
+  // Dash + defense + crowd control. The Rail-Sword "CROWBAR" pulls targets along
+  // its flight, holds them around its planted point, then detonates on the next dash.
   //   Q = rail-sword   F = tactical brace   C = magnetic anchor   V = shred
   // =====================================================
+
+  // RAIL-SWORD Q tuning — radii in world px, damage in HP, tether strength in px/s.
+  private static readonly BULWARK_SWORD_PULL_RADIUS = 135;
+  private static readonly BULWARK_SWORD_PATH_DAMAGE = 60;
+  private static readonly BULWARK_SWORD_TETHER_RADIUS = 220;
+  private static readonly BULWARK_SWORD_TETHER_STRENGTH = 640;
+  private static readonly BULWARK_SWORD_EXPLOSION_RADIUS = 280;
+  private static readonly BULWARK_SWORD_EXPLOSION_DAMAGE = 300;
 
   private static freshRailSword(): RailSword {
     return {
       active: false, x: 0, y: 0, vx: 0, vy: 0, angle: 0, spin: 0, travelled: 0,
-      embedded: false, groundEmbed: false, embedEnemyId: null,
-      life: 0, pullTimer: 0, pullRadius: GC.RAIL_SWORD_PULL_RADIUS, pullStrength: 1,
-      followUpTimer: 0, tetheredIds: [], embedFlash: 0,
+      embedded: false,
+      pullRadius: GameEngine.BULWARK_SWORD_PULL_RADIUS,
+      tetherRadius: GameEngine.BULWARK_SWORD_TETHER_RADIUS,
+      pathHitIds: [], tetheredIds: [], tetherOffsets: [], embedFlash: 0,
     };
   }
   private static freshBulwarkState(): BulwarkState {
@@ -9353,7 +9398,7 @@ export class GameEngine {
       shredHitsLeft: 0, shredDamage: 0, shredDamageDealt: 0, shredHitIds: [], shredFull: false,
       recovery: 0, armor: 0, armorTimer: 0,
       stanceTimer: 0, stanceActive: false,
-      swordCd: 0, pulverizeFlash: 0,
+      swordCd: 0,
       dashIFrame: 0, dashActive: false,
     };
   }
@@ -9404,6 +9449,8 @@ export class GameEngine {
   /** Clear every rig-kit's runtime state (used on run start / rig swap / reset). */
   private resetRigKits() {
     this.resetOverclock();
+    this._arclightPrimaryWasDown = false;
+    this.arclightDashDissolves.length = 0;
     this.resetBulwark();
     this.resetHellforge();
     this.resetArclight();
@@ -10361,8 +10408,8 @@ export class GameEngine {
         this.rvBurstT = rv.burstInterval;
       }
     }
-    // RMB — possession aura marks everything inside the ring.
-    this.rvAuraOn = !!inp.rightMouseDown && alive;
+    // Passive possession aura marks everything inside the ring while alive.
+    this.rvAuraOn = alive;
     if (this.rvAuraOn) {
       const r2 = rv.auraRadius * rv.auraRadius;
       const until = this.gameTime + rv.markDurationSec;
@@ -11189,30 +11236,42 @@ export class GameEngine {
       if (Math.random() < 0.6) this.spawnParticlesAt(m.x - Math.cos(m.angle) * 8, m.y - Math.sin(m.angle) * 8, 'MALICE_SMOKE');
       // Proximity detonation.
       let hit = false;
+      let directTargetId: number | null = null;
       if (target) {
         const d2 = (target.x - m.x) ** 2 + (target.y - m.y) ** 2;
-        const rr = (target.radius + 14) ** 2;
-        if (d2 <= rr) hit = true;
+        const rr = (target.radius + GC.BEHEMOTH_ROCKET_SIZE) ** 2;
+        if (d2 <= rr) {
+          hit = true;
+          directTargetId = target.id;
+        }
       }
       if (hit || m.life <= 0) {
-        this.detonateBehemothMissile(m);
+        this.detonateBehemothMissile(m, directTargetId);
         this.behemothMissiles.splice(i, 1);
       }
     }
   }
 
-  /** Missile impact — AoE blast that damages everything in the radius. */
-  private detonateBehemothMissile(m: BehemothMissile) {
+  /** Missile impact — full direct hit plus a smaller enemy-only splash. */
+  private detonateBehemothMissile(m: BehemothMissile, directTargetId: number | null) {
     const beh = this.rigMods.behemoth;
     if (!beh) return;
     const R = beh.missileBlastRadius;
+    if (directTargetId !== null) {
+      const directTarget = this.enemies.find(e => e.id === directTargetId && e.alive);
+      if (directTarget) {
+        this.applyEnemyDamage(directTarget, this.weaponDamage(beh.missileDamage));
+        if (directTarget.hp <= 0) this.creditEnemyKill(directTarget);
+      }
+    }
     for (const e of this.enemies) {
-      if (!e.alive) continue;
+      if (!e.alive || e.id === directTargetId) continue;
       const d = Math.hypot(e.x - m.x, e.y - m.y);
       if (d <= R + e.radius) {
-        // Falloff — full at centre, ~40% at the rim.
-        const falloff = 1 - 0.6 * Math.min(1, d / R);
-        this.applyEnemyDamage(e, this.weaponDamage(beh.missileDamage) * falloff);
+        // Splash is deliberately weaker than direct damage and fades toward the edge.
+        const falloff = 1 - 0.5 * Math.min(1, d / R);
+        this.applyEnemyDamage(e, this.weaponDamage(GC.BEHEMOTH_ROCKET_SPLASH_DAMAGE) * falloff);
+        if (e.hp <= 0) this.creditEnemyKill(e);
       }
     }
     this.audio.playExplosion();
@@ -11250,7 +11309,6 @@ export class GameEngine {
     if (st.swordCd > 0) st.swordCd -= dt;
     if (st.dashIFrame > 0) st.dashIFrame -= dt;
     if (st.chargeFlash > 0) st.chargeFlash -= dt;
-    if (st.pulverizeFlash > 0) st.pulverizeFlash -= dt * 3;
     if (st.recovery > 0) st.recovery -= dt;
     if (st.armorTimer > 0) {
       st.armorTimer -= dt;
@@ -11282,15 +11340,15 @@ export class GameEngine {
     const p = this.player;
     const s = this.railSword;
     const a = p.angle;
-    s.active = true; s.embedded = false; s.groundEmbed = false; s.embedEnemyId = null;
+    s.active = true; s.embedded = false;
     s.x = p.x + Math.cos(a) * (p.radius + 14);
     s.y = p.y + Math.sin(a) * (p.radius + 14);
     s.vx = Math.cos(a) * GC.RAIL_SWORD_SPEED;
     s.vy = Math.sin(a) * GC.RAIL_SWORD_SPEED;
     s.angle = a; s.spin = 0; s.travelled = 0;
-    s.life = GC.RAIL_SWORD_LIFETIME;
-    s.pullTimer = 0; s.pullRadius = GC.RAIL_SWORD_PULL_RADIUS; s.pullStrength = 1;
-    s.followUpTimer = 0; s.tetheredIds = []; s.embedFlash = 0;
+    s.pullRadius = GameEngine.BULWARK_SWORD_PULL_RADIUS;
+    s.tetherRadius = GameEngine.BULWARK_SWORD_TETHER_RADIUS;
+    s.pathHitIds = []; s.tetheredIds = []; s.tetherOffsets = []; s.embedFlash = 0;
     this.bulwarkRig.swordCd = this.rigMods.bulwark?.railSwordCooldownSec ?? GC.RAIL_SWORD_COOLDOWN;
     this.audio.playPowerShot();
     this.emitNoise(p.x, p.y, GC.NOISE_MALICE);
@@ -11300,103 +11358,101 @@ export class GameEngine {
     this.triggerShake(GC.SHAKE_WEAPON_FIRE * 0.8, 0.06);
   }
 
-  /** Flight → embed → tether → drag → auto-retract. */
+  /** Flight pulls and damages along its path; a planted sword holds targets until dash. */
   private updateRailSword(dt: number) {
     const s = this.railSword;
     if (!s.active) return;
-    s.life -= dt;
     if (s.embedFlash > 0) s.embedFlash -= dt * 3;
 
     if (!s.embedded) {
       s.spin += dt * 26;
+      const fromX = s.x, fromY = s.y;
       const stepX = s.vx * dt, stepY = s.vy * dt;
       s.x += stepX; s.y += stepY;
       s.travelled += Math.hypot(stepX, stepY);
       this.spawnParticlesAt(s.x, s.y, 'DEVOUR_SPARKS');
+
+      const segmentLengthSq = stepX * stepX + stepY * stepY;
       for (const e of this.enemies) {
         if (!e.alive) continue;
-        if (Math.hypot(e.x - s.x, e.y - s.y) <= e.radius + 10) { this.railSwordEmbed(e); return; }
+        const along = segmentLengthSq > 0
+          ? Math.max(0, Math.min(1, ((e.x - fromX) * stepX + (e.y - fromY) * stepY) / segmentLengthSq))
+          : 0;
+        const nearX = fromX + stepX * along;
+        const nearY = fromY + stepY * along;
+        if (Math.hypot(e.x - nearX, e.y - nearY) > s.pullRadius + e.radius) continue;
+
+        if (!s.tetheredIds.includes(e.id) && s.tetheredIds.length < GC.RAIL_SWORD_MAX_TETHERS) {
+          s.tetheredIds.push(e.id);
+        }
+        if (!s.pathHitIds.includes(e.id)) {
+          s.pathHitIds.push(e.id);
+          const dmg = GameEngine.BULWARK_SWORD_PATH_DAMAGE;
+          this.applyEnemyDamage(e, dmg);
+          e.hitFlashTimer = GC.HIT_FLASH_DURATION;
+          this.spawnDamageNumber(e.x, e.y - e.radius, dmg, true, true);
+          if (e.hp <= 0) this.creditEnemyKill(e);
+        }
       }
+      this.pullRailSwordTargets(dt);
+
       for (const w of this.walls) {
         if (!w.alive) continue;
-        if (s.x > w.x && s.x < w.x + w.width && s.y > w.y && s.y < w.y + w.height) { this.railSwordEmbed(null); return; }
+        if (s.x > w.x && s.x < w.x + w.width && s.y > w.y && s.y < w.y + w.height) {
+          this.railSwordEmbed();
+          return;
+        }
       }
       if (s.travelled >= GC.RAIL_SWORD_RANGE ||
           s.x < 10 || s.x > this.worldW - 10 || s.y < 10 || s.y > this.worldH - 10) {
         s.x = Math.max(10, Math.min(this.worldW - 10, s.x));
         s.y = Math.max(10, Math.min(this.worldH - 10, s.y));
-        this.railSwordEmbed(null);
+        this.railSwordEmbed();
       }
       return;
     }
 
-    // Embedded — ride the host until it dies, then it becomes a ground embed.
-    if (s.embedEnemyId !== null) {
-      const host = this.enemyById(s.embedEnemyId);
-      if (host) { s.x = host.x; s.y = host.y; }
-      else { s.embedEnemyId = null; s.groundEmbed = true; }
-    }
-    if (s.followUpTimer > 0) s.followUpTimer -= dt;
-
-    if (s.pullTimer > 0) {
-      s.pullTimer -= dt;
-      const pullSpeed = GC.RAIL_SWORD_PULL_SPEED * s.pullStrength;
-      for (const id of s.tetheredIds) {
-        const e = this.enemyById(id);
-        if (!e) continue;
-        const dx = s.x - e.x, dy = s.y - e.y;
-        const d = Math.hypot(dx, dy);
-        if (d > 26) {
-          e.x += (dx / d) * pullSpeed * dt;
-          e.y += (dy / d) * pullSpeed * dt;
-          if (Math.random() < 0.2) this.spawnParticlesAt(e.x, e.y, 'CONCRETE_DEBRIS');
-        }
-      }
-      if (s.pullTimer <= 0) {
-        this.audio.playJawsClamp();
-        this.spawnParticlesAt(s.x, s.y, 'DASH_IMPACT');
-      }
-    }
-
-    if (s.life <= 0) this.retractRailSword();
+    this.holdRailSwordTargets(dt);
   }
 
-  /** Stick the sword — in a body (full pull) or in the ground (weaker pull). */
-  private railSwordEmbed(host: Enemy | null) {
+  /** Pull every target caught in flight toward the moving sword. */
+  private pullRailSwordTargets(dt: number) {
+    const s = this.railSword;
+    for (const id of s.tetheredIds) {
+      const e = this.enemyById(id);
+      if (!e) continue;
+      const dx = s.x - e.x, dy = s.y - e.y;
+      const d = Math.hypot(dx, dy);
+      const stopDist = e.radius + 10;
+      if (d <= stopDist) continue;
+      const move = Math.min(d - stopDist, GameEngine.BULWARK_SWORD_TETHER_STRENGTH * dt);
+      e.x += (dx / d) * move;
+      e.y += (dy / d) * move;
+    }
+  }
+
+  /** Plant the sword and hold nearby enemies at fixed offsets until it detonates. */
+  private railSwordEmbed() {
     const s = this.railSword;
     s.embedded = true;
     s.vx = 0; s.vy = 0;
     s.embedFlash = 1;
-    s.life = GC.RAIL_SWORD_LIFETIME;
-    s.followUpTimer = GC.RAIL_SWORD_FOLLOWUP_WINDOW;
-    s.pullTimer = GC.RAIL_SWORD_PULL_DURATION;
 
-    if (host) {
-      s.embedEnemyId = host.id; s.groundEmbed = false;
-      s.x = host.x; s.y = host.y;
-      s.pullRadius = GC.RAIL_SWORD_PULL_RADIUS; s.pullStrength = 1;
-      const dmg = GC.RAIL_SWORD_EMBED_DAMAGE;
-      this.applyEnemyDamage(host, dmg);
-      host.hitFlashTimer = GC.HIT_FLASH_DURATION;
-      this.spawnDamageNumber(host.x, host.y - host.radius, dmg, true, true);
-      if (host.hp <= 0) this.creditEnemyKill(host);
-      this.audio.playDuelClash();
-    } else {
-      s.embedEnemyId = null; s.groundEmbed = true;
-      s.pullRadius = GC.RAIL_SWORD_PULL_RADIUS * GC.RAIL_SWORD_GROUND_RADIUS_MULT;
-      s.pullStrength = GC.RAIL_SWORD_GROUND_PULL_MULT;
-      this.audio.playBreachImpact();
-    }
-
-    // Tether the nearest bodies in the pull radius (hard cap).
-    const cand: Array<{ id: number; d: number }> = [];
-    for (const e of this.enemies) {
-      if (!e.alive) continue;
-      const d = Math.hypot(e.x - s.x, e.y - s.y);
-      if (d <= s.pullRadius + e.radius) cand.push({ id: e.id, d });
-    }
-    cand.sort((a, b) => a.d - b.d);
-    s.tetheredIds = cand.slice(0, GC.RAIL_SWORD_MAX_TETHERS).map(c => c.id);
+    const pulledIds = new Set(s.tetheredIds);
+    const candidates = this.enemies
+      .filter(e => e.alive)
+      .map(e => ({ e, d: Math.hypot(e.x - s.x, e.y - s.y) }))
+      .filter(({ e, d }) => d <= s.tetherRadius + e.radius || pulledIds.has(e.id))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, GC.RAIL_SWORD_MAX_TETHERS);
+    s.tetheredIds = candidates.map(({ e }) => e.id);
+    s.tetherOffsets = candidates.map(({ e }) => {
+      const dx = e.x - s.x, dy = e.y - s.y;
+      const d = Math.hypot(dx, dy);
+      const maxOffset = Math.max(0, s.tetherRadius - e.radius * 0.35);
+      const scale = d > maxOffset && d > 0 ? maxOffset / d : 1;
+      return { id: e.id, x: dx * scale, y: dy * scale };
+    });
 
     const st = this.bulwarkRig;
     const before = st.charge;
@@ -11405,32 +11461,23 @@ export class GameEngine {
 
     this.spawnParticlesAt(s.x, s.y, 'DEVOUR_SPARKS');
     this.spawnParticlesAt(s.x, s.y, 'METAL_DEBRIS');
+    this.audio.playBreachImpact();
     this.triggerShake(9, 0.14);
     this.fireHitstop(0.08);
   }
 
-  /** No follow-up came — the sword rips free with a shockwave. */
-  private retractRailSword() {
+  /** Keep each tethered enemy stationary around the planted sword. */
+  private holdRailSwordTargets(dt: number) {
     const s = this.railSword;
-    if (!s.active) return;
-    if (s.embedded) {
-      const dmg = GC.RAIL_SWORD_RETRACT_SHOCKWAVE;
-      const r = s.pullRadius * 0.7;
-      for (const e of this.enemies) {
-        if (!e.alive) continue;
-        if (Math.hypot(e.x - s.x, e.y - s.y) <= r + e.radius) {
-          this.applyEnemyDamage(e, dmg);
-          e.hitFlashTimer = GC.HIT_FLASH_DURATION;
-          this.spawnDamageNumber(e.x, e.y - e.radius, dmg, true, false);
-          if (e.hp <= 0) this.creditEnemyKill(e);
-        }
-      }
-      this.spawnParticlesAt(s.x, s.y, 'WARHEAD_BLAST_SMOKE');
-      this.grenadeBursts.push({ x: s.x, y: s.y, timer: 0.4, maxTimer: 0.4, radius: r });
-      this.audio.playWallDestroy('METAL');
-      this.triggerShake(6, 0.12);
+    for (const tether of s.tetherOffsets) {
+      const e = this.enemyById(tether.id);
+      if (!e) continue;
+      e.x = s.x + tether.x;
+      e.y = s.y + tether.y;
+      e.vx = 0; e.vy = 0;
+      e.isStunned = true;
+      e.stunTimer = Math.max(e.stunTimer, dt + 0.05);
     }
-    this.railSword = GameEngine.freshRailSword();
   }
 
   /** MAELSTROM SHRED — the super. A penetrating high-speed pass that converts
@@ -11537,17 +11584,12 @@ export class GameEngine {
     const st = this.bulwarkRig;
     const s = this.railSword;
 
-    // FOLLOW-UP: dashing the embed inside the window cashes the pile in.
-    if (s.active && s.embedded && s.followUpTimer > 0) {
+    // A dash detonates the planted sword and aims the Bracer Dash toward it.
+    if (s.active && s.embedded) {
       const dx = s.x - p.x, dy = s.y - p.y;
       const d = Math.hypot(dx, dy);
       if (d > 1) { p.dashDirX = dx / d; p.dashDirY = dy / d; }
-      if (st.charge >= GC.MAELSTROM_CHARGE_REQUIRED) {
-        p.dashCooldownTimer = bw.dashCooldownSec;
-        this.triggerMaelstromShred(true);
-        return true;
-      }
-      this.pulverizeEmbed();
+      this.detonateRailSword();
     }
 
     p.isPinballStrike = false;
@@ -11591,11 +11633,12 @@ export class GameEngine {
     }
   }
 
-  /** Chargeless follow-up: the embed detonates for 1.5× the embed damage. */
-  private pulverizeEmbed() {
+  /** Detonate the planted sword in an expanded radius when Bulwark next dashes. */
+  private detonateRailSword() {
     const s = this.railSword;
-    const dmg = Math.round(GC.RAIL_SWORD_EMBED_DAMAGE * GC.RAIL_SWORD_PULVERIZE_MULT);
-    const r = s.pullRadius * 0.55;
+    if (!s.active || !s.embedded) return;
+    const dmg = GameEngine.BULWARK_SWORD_EXPLOSION_DAMAGE;
+    const r = GameEngine.BULWARK_SWORD_EXPLOSION_RADIUS;
     for (const e of this.enemies) {
       if (!e.alive) continue;
       if (Math.hypot(e.x - s.x, e.y - s.y) > r + e.radius) continue;
@@ -11604,14 +11647,14 @@ export class GameEngine {
       this.spawnDamageNumber(e.x, e.y - e.radius, dmg, true, true);
       if (e.hp <= 0) this.creditEnemyKill(e);
     }
-    this.bulwarkRig.pulverizeFlash = 1;
     this.spawnParticlesAt(s.x, s.y, 'HELLSTORM_BLAST');
-    this.grenadeBursts.push({ x: s.x, y: s.y, timer: 0.35, maxTimer: 0.35, radius: r });
+    this.grenadeBursts.push({ x: s.x, y: s.y, timer: 0.45, maxTimer: 0.45, radius: r });
     this.audio.playBreachImpact();
-    this.triggerShake(11, 0.18);
-    this.fireHitstop(0.05);
-    this.addKillNotification('PULVERIZE', '#0088FF');
+    this.triggerShake(13, 0.22);
+    this.fireHitstop(0.07);
+    this.addKillNotification('RAIL-SWORD DETONATION', '#00CCFF');
     this.railSword = GameEngine.freshRailSword();
+    this.bulwarkRig.swordCd = 0;
   }
 
 
@@ -12987,10 +13030,11 @@ export class GameEngine {
     const ms = this.rigMods.monsoon;
     // WRATH: halved cooldown during bloodlust
     const rvm = this.rigMods.revenant;
+    const arclight = this.rigMods.arclight;
     // REVENANT — burst cannon; harvest stacks scale fire rate 100% → 200% in 15 steps.
     const rvCd = rvm ? rvm.cannonCooldownMult / (1 + this.rvStacks / rvm.harvestMaxStacks) : 1;
     const rateBuff = this.playerProfile.cannonTuning?.attachment === 'RATE' ? 1 / 1.10 : 1; // cannon buff (PROPOSED)
-    const maliceCd = GC.MALICE_COOLDOWN * this.weaponModMults.MALICE_COOLDOWN_MULT * (hy ? hy.cannonCooldownMult : 1) * (ms ? ms.cannonCooldownMult : 1) * rvCd * rateBuff;
+    const maliceCd = GC.MALICE_COOLDOWN * (arclight ? 1 / ARCLIGHT_CANNON_FIRE_RATE_MULT : 1) * this.weaponModMults.MALICE_COOLDOWN_MULT * (hy ? hy.cannonCooldownMult : 1) * (ms ? ms.cannonCooldownMult : 1) * rvCd * rateBuff;
     if (rvm && !this._rvBurstFollow) { this.rvBurstLeft = rvm.burstCount - 1; this.rvBurstT = rvm.burstInterval; }
     p.maliceCooldownTimer = p.bloodlustActive
       ? maliceCd * GC.BLOODLUST_FIRE_RATE_MULT
@@ -13002,7 +13046,7 @@ export class GameEngine {
     // BLACK rig CHAOS_ROUNDS mega-buff sprays the main cannon with random spread.
     const fireAngle = p.angle + (this.hasMegaBuff('CHAOS_ROUNDS') ? (Math.random() - 0.5) * (30 * Math.PI / 180) : 0);
     // Unified damage — bloodlust + overdrive + forge mod multipliers
-    const dmg = this.weaponDamage(GC.MALICE_DAMAGE * this.weaponModMults.MALICE_DAMAGE_MULT * tune.damageMult * (hy ? hy.cannonDamageMult : 1) * (rvm ? rvm.burstDamageFrac : 1));
+    const dmg = this.weaponDamage(GC.MALICE_DAMAGE * (arclight ? ARCLIGHT_CANNON_DAMAGE_MULT : 1) * this.weaponModMults.MALICE_DAMAGE_MULT * tune.damageMult * (hy ? hy.cannonDamageMult : 1) * (rvm ? rvm.burstDamageFrac : 1));
     const bullet: Bullet = {
       id: this.nextId(),
       x: p.x + Math.cos(p.angle) * (p.radius + 10),
@@ -13188,7 +13232,7 @@ export class GameEngine {
     this.triggerShake(GC.SHAKE_WEAPON_FIRE * 0.5, 0.04);
   }
 
-  /** TYPHON — RMB violet aura + Q PERSONAL WORMHOLE (slow + DoT around the hull).
+  /** TYPHON — passive violet aura + Q PERSONAL WORMHOLE (slow + DoT around the hull).
    *  While either is up, isVoidAnchored() is true: the black holes cannot hold you. */
   private updateTyphon(dt: number) {
     const p = this.player;
@@ -13212,7 +13256,7 @@ export class GameEngine {
     } else if (!qKey) this._tyQToggled = false;
     if (this.tyWormT > 0) this.tyWormT = Math.max(0, this.tyWormT - dt);
 
-    this.tyAuraOn = p.alive && !p.isStaggered && !!this.input.state.rightMouseDown;
+    this.tyAuraOn = p.alive;
     if (!p.alive) this.tyWormT = 0;
     const ramp = (cur: number, on: boolean) => Math.max(0, Math.min(1, cur + (on ? dt * 5 : -dt * 3)));
     this.tyAuraA = ramp(this.tyAuraA, this.tyAuraOn);
@@ -19658,8 +19702,15 @@ export class GameEngine {
             }
           }
 
+          // Hellforge Q — start a non-spreading, discrete burn on directly hit enemies.
+          if (b.hellforgeIncendiary && !e.burning && e.hp > 0) {
+            e.burning = true;
+            e.burnDps = GC.HELLFORGE_Q_BURN_DAMAGE_PER_TICK / GC.HELLFORGE_Q_BURN_TICK_RATE;
+            e.burnTimer = GC.HELLFORGE_Q_BURN_DURATION;
+            e.burnSpreadUsed = true;
+            e.hellforgeBurnTickTimer = GC.HELLFORGE_Q_BURN_TICK_RATE;
           // WRATH Phase 2 — incendiary pellets set enemies alight
-          if (b.incendiary && !e.burning) {
+          } else if (b.incendiary && !e.burning) {
             e.burning = true;
             e.burnDps = GC.BURN_DPS;
             e.burnTimer = GC.BURN_DURATION;
@@ -22278,7 +22329,7 @@ export class GameEngine {
 
   // Pause-overlay button geometry. MUST match Renderer.drawPauseOverlay().
   // Desktop (k = 1) keeps RESUME / EXIT exactly where they were; touch screens scale up by
-  // the viewport density, capped so everything fits. Settings toggles sit below in rows of 3.
+  // the viewport density, capped so everything fits. Settings rows are centered and reflow.
   private pauseButtonRects() {
     const w = this.canvas.width;
     const h = this.canvas.height;
@@ -22290,7 +22341,6 @@ export class GameEngine {
     const mp = getMobilePrefs();
     const defs: { id: string; label: string }[] = [
       { id: 'sound', label: `SOUND: ${this.audio.isMuted ? 'OFF' : 'ON'}` },
-      { id: 'gore', label: `GORE: ${this.goreEnabled ? 'ON' : 'OFF'}` },
       { id: 'fs', label: `FULLSCREEN: ${this.isFullscreen ? 'ON' : 'OFF'}` },
     ];
     if (touch) {
@@ -22301,14 +22351,21 @@ export class GameEngine {
       );
     }
     const tg = 16 * k, th = 46 * k;
-    const tw = (bw * 2 + gap - tg * 2) / 3;
-    const x0 = w / 2 - bw - gap / 2;
+    const toggleAreaW = bw * 2 + gap;
+    const cols = Math.min(3, defs.length);
+    const tw = (toggleAreaW - tg * (cols - 1)) / cols;
     const ty0 = by + bh + 22 * k;
-    const toggles = defs.map((d, i) => ({
-      id: d.id, label: d.label,
-      x: x0 + (i % 3) * (tw + tg), y: ty0 + Math.floor(i / 3) * (th + 12 * k), w: tw, h: th,
-    }));
-    const rows = Math.ceil(defs.length / 3);
+    const toggles = defs.map((d, i) => {
+      const row = Math.floor(i / cols);
+      const col = i % cols;
+      const rowCount = Math.min(cols, defs.length - row * cols);
+      const rowW = rowCount * tw + (rowCount - 1) * tg;
+      return {
+        id: d.id, label: d.label,
+        x: w / 2 - rowW / 2 + col * (tw + tg), y: ty0 + row * (th + 12 * k), w: tw, h: th,
+      };
+    });
+    const rows = Math.ceil(defs.length / cols);
     return {
       k,
       resume: { x: w / 2 - bw - gap / 2, y: by, w: bw, h: bh },
@@ -22343,7 +22400,6 @@ export class GameEngine {
       const t = toggles.find(inR);
       if (!t) return;
       if (t.id === 'sound') this.audio.toggleMute();
-      else if (t.id === 'gore') this.setGoreEnabled(!this.goreEnabled);
       else if (t.id === 'fs') this.toggleFullscreenPref();
       else if (t.id === 'size') cycleMobileControlSize();
       else if (t.id === 'hand') setMobileLeftHanded(!getMobilePrefs().leftHanded);
@@ -23487,6 +23543,20 @@ export class GameEngine {
     if (opts?.hunt && this.enemies.length > enemyCountBefore) {
       this.setHunting(this.enemies[this.enemies.length - 1]);
     }
+    // CLEAN ARRIVAL VFX — every newly created unit, including swarm packs,
+    // gets a brief smoke puff and amber sparks without altering its spawn state.
+    for (let i = enemyCountBefore; i < this.enemies.length; i++) {
+      const spawned = this.enemies[i];
+      const scale = Math.max(0.8, Math.min(1.8, spawned.radius / GC.FODDER_RADIUS));
+      this.goreFX.smoke(
+        spawned.x, spawned.y, Math.round(4 * scale), 0, Math.PI * 2,
+        20 * scale, 0.38, 6 * scale, 14
+      );
+      this.goreFX.sparks(
+        spawned.x, spawned.y, Math.round(6 * scale), 0, Math.PI * 2,
+        170 * scale, 0.22, GORE_FX.kill.sparkRgb
+      );
+    }
     return base.id;
   }
 
@@ -23527,13 +23597,13 @@ export class GameEngine {
 
   /** Bonus payout when an elite variant dies — premium score + extra scrap + callout.
    *  Called once from each kill path (ranged, bullet-death, devour), guarded by e.elite. */
-  private eliteKillPayout(e: Enemy): void {
+  private eliteKillPayout(e: Enemy, showEffects = true): void {
     if (!e || !e.elite) return;
     const bonus = Math.round(this.diffScore(GC.SCORE_BASE_KILL * (GC.ELITE_SCORE_MULT - 1)));
     this.player.score += bonus;
     for (let i = 0; i < GC.ELITE_SCRAP_BONUS; i++) this.spawnScrap(e.x, e.y);
     this.addKillNotification('✦ ELITE CRACKED +' + bonus, e.eliteHue ?? '#FFD700');
-    this.triggerShake(6, 0.22);
+    if (showEffects) this.triggerShake(6, 0.22);
   }
 
   /** Phase 16 — a destructible wall built outside createArenaWalls' local makeWall
@@ -23973,7 +24043,7 @@ export class GameEngine {
   // SCRAP PICKUPS
   // ========================
 
-  private spawnScrap(x: number, y: number) {
+  private spawnScrap(x: number, y: number, suppressSpawnVfx = false) {
     const angle = Math.random() * Math.PI * 2;
     const offset = Math.random() * GC.SCRAP_SPAWN_OFFSET;
     this.scraps.push({
@@ -23986,7 +24056,7 @@ export class GameEngine {
       lifetime: GC.SCRAP_LIFETIME,
       magnetized: false,
     });
-    this.spawnParticlesAt(x, y, 'SCRAP_SPAWN');
+    if (!suppressSpawnVfx) this.spawnParticlesAt(x, y, 'SCRAP_SPAWN');
   }
 
   private updateScraps(dt: number) {
@@ -24156,7 +24226,8 @@ export class GameEngine {
 
   private spawnParticlesAt(x: number, y: number, presetKey: string) {
     const preset = PARTICLE_PRESETS[presetKey];
-    if (!preset || this.goreBlocked(presetKey)) return;
+    if (!preset) return;
+    if (this.goreBlocked(presetKey)) { this.cleanGoreFallback(x, y); return; }
 
     const isChunk = presetKey === 'DEVOUR_CRUNCH' || presetKey === 'GORE_CHUNKS';
     const spawnCount = Math.max(1, Math.round(preset.count * this.qPreset.particleMult));
@@ -24221,7 +24292,8 @@ export class GameEngine {
   // Spawn particles in a directional cone (for muzzle blasts, gore sprays)
   private spawnDirectionalParticles(x: number, y: number, direction: number, spread: number, presetKey: string) {
     const preset = PARTICLE_PRESETS[presetKey];
-    if (!preset || this.goreBlocked(presetKey)) return;
+    if (!preset) return;
+    if (this.goreBlocked(presetKey)) { this.cleanGoreFallback(x, y, direction); return; }
 
     const isChunk = presetKey === 'SHELL_CASING' || presetKey === 'GORE_CHUNKS';
     const spawnCount = Math.max(1, Math.round(preset.count * this.qPreset.particleMult));
@@ -24250,7 +24322,8 @@ export class GameEngine {
   // Spawn rotating chunk particles (gore, debris)
   private spawnChunkParticles(x: number, y: number, presetKey: string) {
     const preset = PARTICLE_PRESETS[presetKey];
-    if (!preset || this.goreBlocked(presetKey)) return;
+    if (!preset) return;
+    if (this.goreBlocked(presetKey)) { this.cleanGoreFallback(x, y, 0, 1.2); return; }
 
     const spawnCount = Math.max(1, Math.round(preset.count * this.qPreset.particleMult));
     for (let i = 0; i < spawnCount; i++) {
@@ -24337,12 +24410,6 @@ export class GameEngine {
       compactInPlace(this.biteSlashes, sl => sl.timer > 0);
     }
 
-    // Gore-splat floor decals age out slowly (long-lived stains).
-    if (this.goreSplats.length > 0) {
-      for (const g of this.goreSplats) g.age += dt;
-      compactInPlace(this.goreSplats, g => g.age < g.maxAge);
-    }
-
     // Bullet pocks + scorch marks fade out.
     if (this.impactMarks.length > 0) {
       for (const m of this.impactMarks) m.age += dt;
@@ -24395,24 +24462,6 @@ export class GameEngine {
     });
     if (this.impactMarks.length > GameEngine.IMPACT_MARK_MAX) {
       this.impactMarks.splice(0, this.impactMarks.length - GameEngine.IMPACT_MARK_MAX);
-    }
-  }
-
-  // Paint a persistent gore splatter on the floor at a kill site. Bigger prey /
-  // deeper chains leave a larger, richer stain. Capped + oldest-culled for perf.
-  private spawnGoreSplat(x: number, y: number, chain: number, sizeScale: number = 1) {
-    if (!this.goreOn) return;
-    this.goreSplats.push({
-      x, y,
-      rot: Math.random() * Math.PI * 2,
-      size: (16 + Math.random() * 10) * sizeScale * GORE_FX.kill.scale,
-      chain,
-      age: 0,
-      maxAge: 9 + Math.random() * 4,
-      seed: (Math.random() * 0xffffffff) >>> 0,
-    });
-    if (this.goreSplats.length > GameEngine.GORE_SPLAT_MAX) {
-      this.goreSplats.splice(0, this.goreSplats.length - GameEngine.GORE_SPLAT_MAX);
     }
   }
 
@@ -24538,7 +24587,6 @@ export class GameEngine {
     this.juiceFX.blast(s.x, s.y, s.r, s.tint, s.heavy);
     this.juiceFX.sparkBurst(s.x, s.y, s.heavy ? D.emberHeavy : D.emberSmall, 0, D.emberSpeed, D.emberLife, D.emberRgb);
     this.juiceFX.sparkBurst(s.x, s.y, s.heavy ? D.emberHeavy : D.emberSmall, Math.PI, D.emberSpeed, D.emberLife, D.emberRgb);
-    this.juiceFX.burst(s.x, s.y, s.heavy ? D.debrisHeavy : D.debrisSmall, D.debrisSpeed, D.debrisLife, D.debrisRgb, s.heavy ? 5 : 3);
     this.spawnMuzzleLight(s.x, s.y, s.r * (s.heavy ? 4 : 3), s.heavy ? 0.16 : 0.1, [255, 170, 80]);
     this.goreKill(s.x, s.y, s.r, s.angle, s.tint, s.heavy);
     const sh = JUICE.shake.killByType[s.type] ?? JUICE.shake.killDefault;
@@ -24562,17 +24610,28 @@ export class GameEngine {
     this.spawnMuzzleLight(x, y, radius * 1.2, GORE_FX.weapons.explosive.glowTime, [255, 170, 80]);
   }
 
+  private addArclightDashDissolve(enemy: Enemy) {
+    this.arclightDashDissolves.push({
+      x: enemy.x, y: enemy.y, radius: enemy.radius, angle: enemy.angle, startedAt: this.gameTime,
+    });
+    if (this.arclightDashDissolves.length > 32) this.arclightDashDissolves.shift();
+  }
+
   /** L1.12 / D27 — small-enemy dash-through: puff only, no bite, dash continues. */
   private dashPuffKill(e: Enemy) {
+    const arclightOverclockDash = !!this.rigMods.arclight && this.overclockTimer > 0;
+    if (arclightOverclockDash) this.addArclightDashDissolve(e);
     e.hp = 0;
     this._puffKill = true;
     this.creditEnemyKill(e);
     this._puffKill = false;
-    this.juiceFX.puff(e.x, e.y);
-    this.goreDashKill(e.x, e.y, e.radius, this.player.angle, true);
-    const s = JUICE.shake.dashPuff;
-    this.triggerShake(s[0], s[1]);
-    this.juiceBus.emit('dashKill', e.x, e.y, this.player.angle, 0, e.type, e.radius);
+    if (!arclightOverclockDash) {
+      this.juiceFX.puff(e.x, e.y);
+      this.goreDashKill(e.x, e.y, e.radius, this.player.angle, true);
+      const s = JUICE.shake.dashPuff;
+      this.triggerShake(s[0], s[1]);
+      this.juiceBus.emit('dashKill', e.x, e.y, this.player.angle, 0, e.type, e.radius);
+    }
   }
 
   /** L1.10 — death weight: hull-crack flash, fireball + signature shockwave, ember
@@ -24584,7 +24643,6 @@ export class GameEngine {
     this.juiceFX.blast(e.x, e.y, e.radius, tint, heavy);
     this.juiceFX.sparkBurst(e.x, e.y, heavy ? D.emberHeavy : D.emberSmall, 0, D.emberSpeed, D.emberLife, D.emberRgb);
     this.juiceFX.sparkBurst(e.x, e.y, heavy ? D.emberHeavy : D.emberSmall, Math.PI, D.emberSpeed, D.emberLife, D.emberRgb);
-    this.juiceFX.burst(e.x, e.y, heavy ? D.debrisHeavy : D.debrisSmall, D.debrisSpeed, D.debrisLife, D.debrisRgb, heavy ? 5 : 3);
     this.spawnMuzzleLight(e.x, e.y, e.radius * (heavy ? 4 : 3), heavy ? 0.16 : 0.1, [255, 170, 80]);
     this.goreKill(e.x, e.y, e.radius, e.angle, tint, heavy);
     this.juiceBus.emit('kill', e.x, e.y, e.angle, 0, e.type, e.radius);
@@ -24601,7 +24659,7 @@ export class GameEngine {
   private juiceImpact(e: Enemy, x: number, y: number, dir: number, dmg: number, isCrit: boolean, deflected: boolean, pellet = false) {
     const I = JUICE.impacts;
     const armoured = deflected || !!e.isBoss || I.armouredTypes.includes(e.type);
-    // Session 71 — impact burst: sparks + chip debris (pellets heavier), tiny flash/ring,
+    // Session 71 — impact burst: sparks, tiny flash/ring,
     // light visual knockback (screen kick along the shot) on heavy hits. Visual only.
     const GI = GORE_FX.weapons.impact;
     this.goreFX.sparks(x, y, pellet ? GI.pelletSparks : GI.sparks, dir + Math.PI, 1.1, GI.sparkSpeed, GI.sparkLife, GORE_FX.kill.sparkRgb);
@@ -24613,8 +24671,6 @@ export class GameEngine {
     if (armoured) {
       this.juiceFX.sparkBurst(x, y, I.sparkCount, dir + Math.PI, I.sparkSpeed, I.sparkLife, I.sparkRgb);
       this.spawnMuzzleLight(x, y, I.sparkLight.radius, I.sparkLight.time, I.sparkLight.rgb);
-    } else {
-      this.juiceFX.burst(x, y, I.fleshChunks, I.fleshSpeed, I.fleshLife, this.goreOn ? I.fleshRgb : JUICE.death.debrisRgb, 3, dir, Math.PI * 0.6);
     }
     if (Math.random() < JUICE.decals.enemyHitChance) this.spawnImpactMark(x, y, 'POCK');
     if (deflected) this.juiceBus.emit('deflect', x, y, dir, dmg, e.type, e.radius);
@@ -24996,7 +25052,6 @@ export class GameEngine {
     this.enemies = [];
     this.bullets = [];
     this.particles = [];
-    this.goreSplats = [];
     this.impactMarks = [];
     this.juiceFX.reset();
     this.goreFX.reset();
@@ -25394,13 +25449,6 @@ export class GameEngine {
     r.clear();
     r.drawArena();
 
-    // Gore-splat stains — persistent kill decals painted on the floor (culled off-screen).
-    for (const g of this.goreSplats) {
-      if (r.isOnScreen(g.x, g.y, g.size * 2.4)) {
-        r.drawGoreSplat(g.x, g.y, g.rot, g.size, g.chain, 1 - g.age / g.maxAge, g.seed);
-      }
-    }
-
     // Surface impact decals — bullet pock-marks & explosion scorches, fading out.
     for (const m of this.impactMarks) {
       if (r.isOnScreen(m.x, m.y, m.size * 2.2)) {
@@ -25483,7 +25531,7 @@ export class GameEngine {
 
     // BLUE RIG "BULWARK" — rail-sword embed marker (floor layer)
     if (this.railSword.active && this.railSword.embedded) {
-      r.drawRailSwordMarker(this.railSword, this.bulwarkRig.charge >= GC.MAELSTROM_CHARGE_REQUIRED);
+      r.drawRailSwordMarker(this.railSword);
     }
 
     // YELLOW RIG "ARCLIGHT" — planted ground kit (floor layer)
@@ -25525,6 +25573,19 @@ export class GameEngine {
         }
       }
     }
+
+    let dissolveWrite = 0;
+    for (let i = 0; i < this.arclightDashDissolves.length; i++) {
+      const dissolve = this.arclightDashDissolves[i];
+      const progress = (this.gameTime - dissolve.startedAt) / ARCLIGHT_DASH_DISSOLVE_DURATION;
+      if (progress >= 1) continue;
+      if (dissolveWrite !== i) this.arclightDashDissolves[dissolveWrite] = dissolve;
+      dissolveWrite++;
+      if (r.isOnScreen(dissolve.x, dissolve.y, dissolve.radius * 2)) {
+        r.drawArcLightHardLightDissolve(dissolve.x, dissolve.y, dissolve.radius, dissolve.angle, progress);
+      }
+    }
+    this.arclightDashDissolves.length = dissolveWrite;
 
     // BLUE RIG "BULWARK" — tethers, the sword itself, stolen plating
     if (this.railSword.active) {
@@ -25845,7 +25906,7 @@ export class GameEngine {
         for (const e of this.enemies) if (e.alive && (this.rvPossessed.get(e.id) ?? 0) > this.gameTime) marks.push({ x: e.x, y: e.y });
         r.drawRevenantKit(this.player.x, this.player.y, this.player.angle, this.rvAuraOn, rv.auraRadius, marks, this.rvSpectralT > 0, rv.spectralOffset, this.gameTime);
       }
-      r.drawPlayer(this.player, entranceOpts, _rigAccent, _rid);
+      r.drawPlayer(this.player, entranceOpts, _rigAccent, _rid, !!this.rigMods.arclight && this.overclockTimer > 0);
       // Black-hole pull tell — violet streaks toward the nearest active well (map-wide drag).
       if (this.player.alive && !this.isVoidAnchored()) this.voidWells.drawPullHint(r, this.player.x, this.player.y, this.player.radius);
       // SC-1 — carried (unbanked) salvage aura: orbiting motes = at-risk stash tell.
@@ -26167,17 +26228,16 @@ export class GameEngine {
       }
     }
 
-    // Reticle Island — compact combat HUD nested around the crosshair. Active
-    // weapon = HELLSTORM while right-click held, MALICE otherwise. Ammo/dash/spread
-    // all drive off live player state.
-    const crossWeapon = this.input.state.rightMouseDown ? WeaponType.HELLSTORM : WeaponType.MALICE;
-    const rmbHeld = this.input.state.rightMouseDown;
+    // Reticle Island — compact combat HUD nested around the crosshair. Passive-aura
+    // rigs do not map RMB to a secondary weapon or its reticle/ammo indicator.
+    const rm = this.rigMods;
+    const rmbHeld = this.input.state.rightMouseDown && !rm.typhon && !rm.revenant;
+    const crossWeapon = rmbHeld ? WeaponType.HELLSTORM : WeaponType.MALICE;
     const spreadFactor = Math.max(0, Math.min(1, Math.max(this.player.throttle ?? 0, rmbHeld ? 0.5 : 0)));
     const dashRatio = this.player.pinballCharged
       ? 0
       : Math.max(0, Math.min(1, this.player.dashCooldownTimer / GC.PLAYER_DASH_COOLDOWN));
-    const rm = this.rigMods;
-    const showShells = !(rm.thorn || rm.behemoth || rm.black); // DEATH BLOSSOM shells = SUPPORT SURGE charges
+    const showShells = !(rm.thorn || rm.behemoth || rm.black || rm.typhon || rm.revenant); // DEATH BLOSSOM shells = SUPPORT SURGE charges
     const reticleWeaponName = WEAPON_VISUALS[crossWeapon]?.name ?? '';
     r.drawReticleIsland(
       this.input.state.mouseX, this.input.state.mouseY,

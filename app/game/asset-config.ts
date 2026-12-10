@@ -3817,19 +3817,9 @@ export const GAME_CONSTANTS = {
   // ── Food weapon: RAIL-SWORD "CROWBAR" ([Q]) ──
   RAIL_SWORD_SPEED: 700,             // px/s, straight, no arc
   RAIL_SWORD_RANGE: 600,
-  RAIL_SWORD_EMBED_DAMAGE: 120,      // applied once on the embed hit
-  RAIL_SWORD_PULL_RADIUS: 220,       // tether reach from the embed point
-  RAIL_SWORD_PULL_DURATION: 0.80,    // s of drag toward the embed point
-  RAIL_SWORD_PULL_SPEED: 260,        // px/s drag rate
   RAIL_SWORD_CHARGE_PER_ENEMY: 0.10, // 10% super charge per unique tethered enemy
   RAIL_SWORD_MAX_TETHERS: 8,         // caps charge gain per throw
-  RAIL_SWORD_FOLLOWUP_WINDOW: 1.2,   // s to dash the embed point
-  RAIL_SWORD_LIFETIME: 6.0,          // s before it retracts on its own
   RAIL_SWORD_COOLDOWN: 6.0,
-  RAIL_SWORD_PULVERIZE_MULT: 1.5,    // x embed damage on a chargeless follow-up
-  RAIL_SWORD_RETRACT_SHOCKWAVE: 30,  // damage on the timeout retract
-  RAIL_SWORD_GROUND_RADIUS_MULT: 0.636, // 220 → 140px when it embeds in ground/wall
-  RAIL_SWORD_GROUND_PULL_MULT: 0.60, // 60% pull strength on a miss — punished, not useless
 
   // ── Super: MAELSTROM SHRED ──
   MAELSTROM_BASE_DAMAGE: 600,        // total across the 3-hit path
@@ -3843,6 +3833,21 @@ export const GAME_CONSTANTS = {
   MAELSTROM_RECOVERY: 1.0,
   MAELSTROM_CHARGE_REQUIRED: 1.0,           // s vulnerable window after the pass
   MAELSTROM_FORWARD_RANGE: 320,      // narrow forward shred when no sword is embedded
+
+  // ===== BEHEMOTH Q — homing rocket salvo =====
+  BEHEMOTH_ROCKET_DAMAGE: 990,                // 3x the current 330 direct damage
+  BEHEMOTH_ROCKET_SIZE: 4,                    // px; used by both missile art and collision margin
+  BEHEMOTH_ROCKET_SPEED: 760,                 // px/s
+  BEHEMOTH_ROCKET_SPLASH_RADIUS: 58,          // px; enemy-only impact splash
+  BEHEMOTH_ROCKET_SPLASH_DAMAGE: 120,         // HP at the blast centre, below direct damage
+
+  // ===== RED RIG — HELLFORGE Q: incendiary Auto-MG =====
+  // Duration is 50% longer than the previous 5.5 s window; burn is direct-hit only.
+  HELLFORGE_Q_DURATION: 8.25,                // seconds
+  HELLFORGE_Q_HEAT_PER_BURST: 7.0,            // preserves the full window before heat lockout
+  HELLFORGE_Q_BURN_DAMAGE_PER_TICK: 5,        // HP per burn tick
+  HELLFORGE_Q_BURN_DURATION: 3.0,             // seconds
+  HELLFORGE_Q_BURN_TICK_RATE: 0.5,             // seconds between burn ticks
 
   // ===== RED RIG — "HELLFORGE" (FIREPOWER) =====
   // Twin-linked auto cannons and a charge-fed execution volley. Everything about
@@ -5292,7 +5297,7 @@ export const RIG_IDENTITIES: Record<RigId, RigIdentity> = {
       hpMult: 0.80,
       speedMult: 1.12,
       damageMult: 1.18,
-      autoMg: { burstSec: 5.5, cooldownSec: 8 },   // longer sustained window (was 3.5)
+      autoMg: { burstSec: GAME_CONSTANTS.HELLFORGE_Q_DURATION, cooldownSec: 8 },
       hellforge: {
         twinCannon: true,
       },
@@ -5448,9 +5453,9 @@ export const RIG_IDENTITIES: Record<RigId, RigIdentity> = {
         heavyShotgunKnockback: 26,
         // Homing missile salvo (Q)
         missileCount: 6,
-        missileDamage: 330,          // balance pass ×3 (was 110)
-        missileBlastRadius: 112,     // wider detonation (was 92)
-        missileSpeed: 470,
+        missileDamage: GAME_CONSTANTS.BEHEMOTH_ROCKET_DAMAGE,
+        missileBlastRadius: GAME_CONSTANTS.BEHEMOTH_ROCKET_SPLASH_RADIUS,
+        missileSpeed: GAME_CONSTANTS.BEHEMOTH_ROCKET_SPEED,
         missileTurnRateDeg: 190,
         missileLifeSec: 4,
         missileCooldownSec: 12,

@@ -1345,9 +1345,9 @@ export class Renderer {
         for(let i=0;i<6;i++) push({t:'pool',x:rr(180,w-180),y:rr(180,h-180),r:140,a:rr(0.08,0.16),col:ice,p:[rr(70,130)]});
         for(let i=0;i<6;i++) push({t:'crack',x:rr(160,w-160),y:rr(160,h-160),r:200,a:rr(0.10,0.18),col:ice,p:[rr(100,220),rr(0,Math.PI*2),3],s:'220,235,255'});
         push({t:'grate',x:cx-360,y:cy-200,r:90,a:0.13,col:'80,110,150',p:[120,80,0,7]}); push({t:'grate',x:cx+360,y:cy+200,r:90,a:0.13,col:'80,110,150',p:[120,80,0,7]}); break; }
-      case 'MAW': { const blood='170,20,35';
-        for(let i=0;i<8;i++) push({t:'pool',x:rr(180,w-180),y:rr(180,h-180),r:130,a:rr(0.12,0.22),col:blood,p:[rr(55,110)]});
-        for(let i=0;i<5;i++){ const ang=rr(0,Math.PI*2), d=rr(200,700), x=cx+Math.cos(ang)*d, y=cy+Math.sin(ang)*d; push({t:'stripe',x,y,r:180,a:rr(0.10,0.18),col:'120,15,25',p:[rr(120,220),rr(14,26),Math.atan2(cy-y,cx-x)]}); }
+      case 'MAW': { const steel='105,110,120';
+        for(let i=0;i<8;i++) push({t:'pool',x:rr(180,w-180),y:rr(180,h-180),r:130,a:rr(0.08,0.14),col:'70,76,84',p:[rr(55,110)]});
+        for(let i=0;i<5;i++){ const ang=rr(0,Math.PI*2), d=rr(200,700), x=cx+Math.cos(ang)*d, y=cy+Math.sin(ang)*d; push({t:'stripe',x,y,r:180,a:rr(0.08,0.13),col:steel,p:[rr(120,220),rr(14,26),Math.atan2(cy-y,cx-x)]}); }
         push({t:'marks',x:cx,y:cy,r:240,a:0.14,col:'220,210,190',p:[200,10,777]}); break; }
       case 'SPIRE': { const rune='200,175,255';
         push({t:'ring',x:cx,y:cy,r:300,a:0.12,col:rune,p:[260,3,0]}); push({t:'ring',x:cx,y:cy,r:210,a:0.10,col:rune,p:[170,2,0]}); push({t:'ring',x:cx,y:cy,r:120,a:0.14,col:rune,p:[90,3,0]});
@@ -2341,7 +2341,7 @@ export class Renderer {
   // PLAYER DRAWING
   // ========================
 
-  drawPlayer(player: Player, entrance?: { yOffset: number; scale: number; glow: number }, rigAccent?: string | null, rigId?: RigId | null) {
+  drawPlayer(player: Player, entrance?: { yOffset: number; scale: number; glow: number }, rigAccent?: string | null, rigId?: RigId | null, arclightOverclock = false) {
     const c = this.ctx;
     const [sx, sy] = this.worldToScreen(player.x, player.y);
 
@@ -2927,6 +2927,38 @@ export class Renderer {
     // (its procedural chassis is already unique). Rotated with the hull angle.
     if (rigId && rigId !== 'BLACK' && rigId !== 'DEATHBLOSSOM' && player.alive) {
       this.drawRigAttachments(rigId, _hullX, _hullY, player.angle, player.radius * drawScale, player);
+    }
+    if (arclightOverclock) {
+      c.save();
+      c.translate(_hullX, _hullY);
+      c.rotate(player.angle);
+      const rr = player.radius * drawScale;
+      const pulse = 0.62 + Math.sin(this.time * 11) * 0.16;
+      c.strokeStyle = `rgba(255,232,52,${pulse})`;
+      c.lineWidth = 2;
+      c.shadowColor = 'rgba(255,218,32,0.85)';
+      c.shadowBlur = 8;
+      c.beginPath();
+      c.moveTo(-rr * 0.88, -rr * 0.46);
+      c.lineTo(-rr * 0.58, -rr * 0.76);
+      c.lineTo(rr * 0.58, -rr * 0.76);
+      c.lineTo(rr * 0.9, -rr * 0.42);
+      c.lineTo(rr * 0.9, rr * 0.42);
+      c.lineTo(rr * 0.58, rr * 0.76);
+      c.lineTo(-rr * 0.58, rr * 0.76);
+      c.lineTo(-rr * 0.88, rr * 0.46);
+      c.closePath();
+      c.stroke();
+      c.shadowBlur = 0;
+      c.strokeStyle = `rgba(255,250,194,${0.35 + pulse * 0.25})`;
+      c.lineWidth = 1;
+      c.beginPath();
+      c.moveTo(-rr * 0.42, -rr * 0.18);
+      c.lineTo(rr * 0.42, -rr * 0.18);
+      c.moveTo(-rr * 0.42, rr * 0.18);
+      c.lineTo(rr * 0.42, rr * 0.18);
+      c.stroke();
+      c.restore();
     }
     c.globalAlpha = 1;
   }
@@ -5457,6 +5489,57 @@ export class Renderer {
     c.restore();
   }
 
+  drawArcLightHardLightDissolve(x: number, y: number, radius: number, angle: number, progress: number) {
+    const c = this.ctx;
+    const [sx, sy] = this.worldToScreen(x, y);
+    const r = Math.max(4, radius);
+    const t = Math.max(0, Math.min(1, progress));
+    const cutoff = r * (0.82 - t * 1.64);
+    const alpha = 1 - t * 0.35;
+    c.save();
+    c.translate(sx, sy);
+    c.rotate(angle);
+    c.beginPath();
+    c.moveTo(-r * 1.02, -r * 0.48);
+    c.lineTo(-r * 0.72, -r * 0.82);
+    c.lineTo(r * 0.72, -r * 0.82);
+    c.lineTo(r * 1.02, -r * 0.48);
+    c.lineTo(r * 1.02, r * 0.48);
+    c.lineTo(r * 0.72, r * 0.82);
+    c.lineTo(-r * 0.72, r * 0.82);
+    c.lineTo(-r * 1.02, r * 0.48);
+    c.closePath();
+    c.clip();
+
+    const fill = c.createLinearGradient(0, -r, 0, r);
+    fill.addColorStop(0, `rgba(255,255,192,${0.92 * alpha})`);
+    fill.addColorStop(0.45, `rgba(255,224,56,${0.86 * alpha})`);
+    fill.addColorStop(1, `rgba(255,174,20,${0.78 * alpha})`);
+    c.fillStyle = fill;
+    c.fillRect(-r * 1.1, -r, r * 2.2, Math.max(0, cutoff + r));
+
+    if (cutoff > -r && cutoff < r) {
+      c.strokeStyle = `rgba(255,255,220,${0.95 * alpha})`;
+      c.lineWidth = 2.5;
+      c.shadowColor = 'rgba(255,220,64,0.95)';
+      c.shadowBlur = 10;
+      c.beginPath();
+      c.moveTo(-r * 1.05, cutoff);
+      c.lineTo(r * 1.05, cutoff);
+      c.stroke();
+      c.shadowBlur = 0;
+    }
+    c.strokeStyle = `rgba(255,248,174,${0.5 * alpha})`;
+    c.lineWidth = 1;
+    for (let band = -r * 0.65; band < cutoff; band += 7) {
+      c.beginPath();
+      c.moveTo(-r, band);
+      c.lineTo(r, band);
+      c.stroke();
+    }
+    c.restore();
+  }
+
   // Shimmering violet clone the Infiltrator leaves behind to bait fire
   drawInfiltratorDecoy(decoy: { x: number; y: number; life: number; maxLife: number }) {
     const c = this.ctx;
@@ -5918,50 +6001,6 @@ export class Renderer {
     c.restore();
   }
 
-  // Deterministic gore splatter DECAL left on the floor where prey was devoured.
-  // Persistent (drawn on the floor layer beneath entities), fades over its life.
-  // seed drives the (stable) blob layout so the splat never flickers. t: 1→0.
-  drawGoreSplat(wx: number, wy: number, rot: number, size: number, chain: number, t: number, seed: number) {
-    const c = this.ctx;
-    const [sx, sy] = this.worldToScreen(wx, wy);
-    // Fade profile: hold most of life, then dissolve out over the last third.
-    const alpha = Math.min(1, t * 1.6) * 0.6;
-    if (alpha <= 0.01) return;
-    // tiny seeded PRNG so the blob field is stable frame-to-frame
-    let s = seed >>> 0;
-    const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
-    const gold = chain >= 3;
-    c.save();
-    c.translate(sx, sy);
-    c.rotate(rot);
-    c.globalAlpha = alpha;
-    // Dark oily/blood base pool
-    const baseR = size * (0.9 + Math.min(chain, 5) * 0.06);
-    const pool = c.createRadialGradient(0, 0, baseR * 0.1, 0, 0, baseR);
-    pool.addColorStop(0, gold ? 'rgba(90, 20, 10, 0.9)' : 'rgba(70, 8, 8, 0.9)');
-    pool.addColorStop(0.6, gold ? 'rgba(60, 12, 6, 0.55)' : 'rgba(45, 4, 4, 0.55)');
-    pool.addColorStop(1, 'rgba(20, 2, 2, 0)');
-    c.fillStyle = pool;
-    c.beginPath();
-    c.arc(0, 0, baseR, 0, Math.PI * 2);
-    c.fill();
-    // Irregular cast-off droplets flung outward from the kill
-    const drops = 6 + Math.floor(rnd() * 4) + Math.min(chain, 4);
-    for (let i = 0; i < drops; i++) {
-      const a = rnd() * Math.PI * 2;
-      const dist = baseR * (0.5 + rnd() * 1.1);
-      const dr = size * (0.12 + rnd() * 0.28);
-      c.fillStyle = gold
-        ? `rgba(${120 + Math.floor(rnd() * 60)}, 24, 12, ${0.5 + rnd() * 0.4})`
-        : `rgba(${90 + Math.floor(rnd() * 50)}, 10, 10, ${0.5 + rnd() * 0.4})`;
-      c.beginPath();
-      c.arc(Math.cos(a) * dist, Math.sin(a) * dist, dr, 0, Math.PI * 2);
-      c.fill();
-    }
-    c.globalAlpha = 1;
-    c.restore();
-  }
-
   // Surface impact decals — small bullet pock-marks and larger scorch burns
   // stamped on the floor by weapon/explosive hits, fading over their lifetime.
   drawImpactMark(wx: number, wy: number, rot: number, size: number, kind: 'POCK' | 'SCORCH', t: number) {
@@ -6023,7 +6062,7 @@ export class Renderer {
     c.translate(sx, sy);
     c.rotate(angle);
     c.globalAlpha = alpha;
-    c.shadowColor = chain >= 3 ? 'rgba(255, 210, 80, 0.9)' : 'rgba(255, 70, 40, 0.9)';
+    c.shadowColor = 'rgba(255, 190, 90, 0.9)';
     c.shadowBlur = 16;
     c.lineCap = 'round';
 
@@ -6036,8 +6075,8 @@ export class Renderer {
       c.moveTo(-reach * 0.35, s * reach * 0.7);
       c.quadraticCurveTo(reach * 0.5, s * reach * 0.1, reach, -s * reach * 0.5);
       c.stroke();
-      // red outer edge
-      c.strokeStyle = chain >= 3 ? 'rgba(255,150,40,0.7)' : 'rgba(255,50,30,0.7)';
+      // warm energy edge
+      c.strokeStyle = 'rgba(255,190,90,0.7)';
       c.lineWidth = 6 * scale;
       c.globalAlpha = alpha * 0.5;
       c.beginPath();
@@ -6067,7 +6106,7 @@ export class Renderer {
       c.save();
       c.translate(sx, sy);
       c.globalAlpha = ringA;
-      c.strokeStyle = chain >= 3 ? 'rgba(255, 216, 110, 0.9)' : 'rgba(255, 90, 50, 0.9)';
+      c.strokeStyle = 'rgba(255, 200, 110, 0.9)';
       c.lineWidth = (3 + t * 3) * scale;
       c.beginPath();
       c.arc(0, 0, ringR, 0, Math.PI * 2);
@@ -9526,17 +9565,16 @@ export class Renderer {
   }
 
   /** Floor layer — the embed-point marker: blue crosshair + tether-count badge. */
-  drawRailSwordMarker(s: RailSword, chargeReady: boolean) {
+  drawRailSwordMarker(s: RailSword) {
     if (!s || !s.active || !s.embedded) return;
     const c = this.ctx;
     const z = this.zoom;
     const [sx, sy] = this.worldToScreen(s.x, s.y);
-    const live = s.followUpTimer > 0;
     const r = 22 * z;
     c.save();
-    c.globalAlpha = live ? 0.95 : 0.4;
-    c.strokeStyle = live ? (chargeReady ? '#7fe6ff' : '#00ccff') : '#0088ff';
-    c.lineWidth = live ? 2 : 1.2;
+    c.globalAlpha = 0.95;
+    c.strokeStyle = '#00ccff';
+    c.lineWidth = 2;
     // crosshair
     c.beginPath();
     c.moveTo(sx - r, sy); c.lineTo(sx - r * 0.45, sy);
@@ -9544,19 +9582,11 @@ export class Renderer {
     c.moveTo(sx, sy - r); c.lineTo(sx, sy - r * 0.45);
     c.moveTo(sx, sy + r * 0.45); c.lineTo(sx, sy + r);
     c.stroke();
-    // follow-up window ring — drains as the window closes
-    if (live) {
-      const frac = Math.max(0, Math.min(1, s.followUpTimer / GAME_CONSTANTS.RAIL_SWORD_FOLLOWUP_WINDOW));
-      c.lineWidth = 3;
-      c.beginPath();
-      c.arc(sx, sy, r * 1.25, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
-      c.stroke();
-    }
-    // pull radius footprint
+    // Persistent footprint of the planted tether.
     c.globalAlpha = 0.12;
     c.lineWidth = 1;
     c.setLineDash([5 * z, 7 * z]);
-    c.beginPath(); c.arc(sx, sy, s.pullRadius * z, 0, Math.PI * 2); c.stroke();
+    c.beginPath(); c.arc(sx, sy, s.tetherRadius * z, 0, Math.PI * 2); c.stroke();
     c.setLineDash([]);
     // tether-count badge
     if (s.tetheredIds.length > 0) {
@@ -9647,7 +9677,7 @@ export class Renderer {
       const nx = -dy / len, ny = dx / len;
       // jittered polyline — an arcing electric chain, not a rope
       const segs = Math.max(4, Math.min(14, Math.round(len / (16 * z))));
-      const wob = 5 * z * (s.pullTimer > 0 ? 1.4 : 0.6);
+      const wob = 7 * z;
       c.beginPath();
       c.moveTo(ax, ay);
       for (let i = 1; i < segs; i++) {
@@ -11590,8 +11620,8 @@ export class Renderer {
     c.stroke();
   }
 
-  // PHASE 18 — cinematic framing for the CHOMP execution. Heavy darkened vignette tunnels
-  // focus onto the kill; a pulsing blood ring + "EXECUTION" cue sell the apex predation.
+  // PHASE 18 — clean cinematic framing for the CHOMP execution. A neutral vignette
+  // and amber focus ring cue the kill without blood-colored framing.
   // `intensity` 0..1 ramps with the push-in so the framing eases in and out cleanly.
   drawChompOverlay(intensity: number) {
     if (intensity <= 0.001) return;
@@ -11603,13 +11633,13 @@ export class Renderer {
     // Tight, heavy vignette — darker and closer than the slow-mo one.
     const vig = c.createRadialGradient(w / 2, h / 2, w * 0.08, w / 2, h / 2, w * 0.55);
     vig.addColorStop(0, 'transparent');
-    vig.addColorStop(0.55, `rgba(20, 0, 0, ${0.28 * k})`);
-    vig.addColorStop(1, `rgba(8, 0, 0, ${0.7 * k})`);
+    vig.addColorStop(0.55, `rgba(12, 14, 18, ${0.28 * k})`);
+    vig.addColorStop(1, `rgba(5, 7, 10, ${0.7 * k})`);
     c.fillStyle = vig;
     c.fillRect(0, 0, w, h);
 
-    // Blood-red edge bleed.
-    c.fillStyle = `rgba(150, 0, 0, ${0.16 * k})`;
+    // Thin amber edge glint.
+    c.fillStyle = `rgba(255, 185, 65, ${0.16 * k})`;
     c.fillRect(0, 0, 4, h);
     c.fillRect(w - 4, 0, 4, h);
     c.fillRect(0, 0, w, 4);
@@ -11620,7 +11650,7 @@ export class Renderer {
     const ringR = w * 0.12 * (1 + pulse * 0.06);
     c.save();
     c.globalAlpha = (0.25 + pulse * 0.25) * k;
-    c.strokeStyle = '#FF2A2A';
+    c.strokeStyle = '#FFC45C';
     c.lineWidth = 2;
     c.beginPath();
     c.arc(w / 2, h / 2, ringR, 0, Math.PI * 2);
@@ -11633,7 +11663,7 @@ export class Renderer {
     c.textAlign = 'center';
     c.font = `bold 15px ${UI_THEME.fontFamily}`;
     (c as any).letterSpacing = '4px';
-    c.fillStyle = '#FF3030';
+    c.fillStyle = '#FFC45C';
     c.fillText('◉ EXECUTION ◉', w / 2, h * 0.085);
     (c as any).letterSpacing = '0px';
     c.globalAlpha = 1;
@@ -12205,7 +12235,7 @@ export class Renderer {
 
   /**
    * Dash-kill bite flash — a quick predatory vignette pulse that frames an
-   * elite/apex dash-devour. Brief gore-red edge bleed + a couple of fang
+   * elite/apex dash-devour. Brief amber energy edge + a couple of fang
    * silhouettes snapping in at the top & bottom center. Subtle and fast so it
    * reads as a punch, not a takeover.
    */
@@ -12216,10 +12246,10 @@ export class Renderer {
     const w = this.canvas.width;
     const h = this.canvas.height;
 
-    // Gore-red radial vignette pulse.
+    // Amber radial energy pulse.
     const vig = c.createRadialGradient(w / 2, h / 2, w * 0.18, w / 2, h / 2, w * 0.6);
     vig.addColorStop(0, 'transparent');
-    vig.addColorStop(1, apex ? `rgba(150,0,0,${0.34 * k})` : `rgba(120,8,4,${0.24 * k})`);
+    vig.addColorStop(1, apex ? `rgba(190,125,35,${0.25 * k})` : `rgba(150,100,30,${0.18 * k})`);
     c.fillStyle = vig;
     c.fillRect(0, 0, w, h);
 
@@ -19793,6 +19823,7 @@ export class Renderer {
     for (const m of missiles) {
       const [sx, sy] = this.worldToScreen(m.x, m.y);
       const a = m.angle;
+      const size = GAME_CONSTANTS.BEHEMOTH_ROCKET_SIZE * z;
       // smoke/heat trail from stored history
       if (m.trail && m.trail.length > 1) {
         c.globalCompositeOperation = 'lighter';
@@ -19803,33 +19834,33 @@ export class Renderer {
           const [tx, ty] = this.worldToScreen(t0.x, t0.y);
           c.globalAlpha = alpha;
           c.fillStyle = i > m.trail.length - 4 ? 'rgba(255,210,120,1)' : 'rgba(255,120,30,1)';
-          c.beginPath(); c.arc(tx, ty, (2 + i * 0.35) * z, 0, Math.PI * 2); c.fill();
+          c.beginPath(); c.arc(tx, ty, (0.45 + i * 0.07) * size, 0, Math.PI * 2); c.fill();
         }
       }
       // bright exhaust flare
       c.globalCompositeOperation = 'lighter';
       c.globalAlpha = 0.8;
-      const fg = c.createLinearGradient(sx, sy, sx - Math.cos(a) * 22 * z, sy - Math.sin(a) * 22 * z);
+      const fg = c.createLinearGradient(sx, sy, sx - Math.cos(a) * 3.4 * size, sy - Math.sin(a) * 3.4 * size);
       fg.addColorStop(0, 'rgba(255,235,150,0.95)');
       fg.addColorStop(1, 'rgba(255,110,0,0)');
       c.strokeStyle = fg;
-      c.lineWidth = 5 * z;
+      c.lineWidth = 0.65 * size;
       c.beginPath();
       c.moveTo(sx, sy);
-      c.lineTo(sx - Math.cos(a) * 22 * z, sy - Math.sin(a) * 22 * z);
+      c.lineTo(sx - Math.cos(a) * 3.4 * size, sy - Math.sin(a) * 3.4 * size);
       c.stroke();
       // missile body
       c.globalCompositeOperation = 'source-over';
       c.globalAlpha = 1;
       c.translate(sx, sy); c.rotate(a);
       c.fillStyle = '#3a2c12';
-      c.fillRect(-7 * z, -2.6 * z, 14 * z, 5.2 * z);
+      c.fillRect(-1.0 * size, -0.4 * size, 2.0 * size, 0.8 * size);
       c.fillStyle = '#F0A020';
       c.beginPath();
-      c.moveTo(7 * z, -2.6 * z); c.lineTo(12 * z, 0); c.lineTo(7 * z, 2.6 * z); c.closePath(); c.fill();
+      c.moveTo(1.0 * size, -0.4 * size); c.lineTo(1.7 * size, 0); c.lineTo(1.0 * size, 0.4 * size); c.closePath(); c.fill();
       c.fillStyle = '#7a5a1e';
-      c.fillRect(-7 * z, -4.6 * z, 3.5 * z, 2 * z);
-      c.fillRect(-7 * z, 2.6 * z, 3.5 * z, 2 * z);
+      c.fillRect(-0.9 * size, -0.85 * size, 0.55 * size, 0.45 * size);
+      c.fillRect(-0.9 * size, 0.4 * size, 0.55 * size, 0.45 * size);
       c.setTransform(1, 0, 0, 1, 0, 0);
     }
     c.globalCompositeOperation = 'source-over';

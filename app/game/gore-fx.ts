@@ -69,14 +69,8 @@ export class GoreFX {
     this.bloodCss = rgb(GORE_FX.stains.bloodRgb, 1.35);
   }
 
-  /** Player GORE toggle. Off = no blood particles, blood/smear stains or spurts; tank parts, scorch, sparks stay. */
-  goreEnabled = true;
-  setGore(on: boolean) {
-    this.goreEnabled = on;
-    if (on) return;
-    for (const p of this.parts) if (p.mode === P_BLOOD) p.active = false;
-    for (const s of this.stains) if (s.kind !== S_SCORCH) s.active = false;
-  }
+  /** Permanent visual-content lock: blood, chips, chunks and spurts never emit or draw. */
+  readonly goreEnabled: boolean = false;
 
   reset() {
     for (const a of [this.parts, this.chunks, this.stains, this.spurts, this.rings, this.flashes] as { active: boolean }[][]) for (const o of a) o.active = false;
@@ -113,6 +107,7 @@ export class GoreFX {
     for (let i = 0; i < n; i++) this.part(P_BLOOD, x, y, dir, cone, speed, life, size);
   }
   chips(x: number, y: number, n: number, dir: number, cone: number, speed: number, life: number, size = 2.2) {
+    if (!this.goreEnabled) return;
     for (let i = 0; i < n; i++) this.part(P_CHIP, x, y, dir, cone, speed, life, size);
   }
   smoke(x: number, y: number, n: number, dir: number, cone: number, speed: number, life: number, size: number, rise = 20) {
@@ -164,6 +159,12 @@ export class GoreFX {
     const sr = radius * K.scale; // visual size (Session 74 shrink knob)
     this.flash(x, y, sr * K.flashMult * (heavy ? 1.3 : 1), K.flashLife, K.flashRgb);
     this.sparks(x, y, Math.round(K.sparks * k), 0, Math.PI * 2, K.sparkSpeed * K.scale, K.sparkLife, K.sparkRgb);
+    if (!this.goreEnabled) {
+      this.smoke(x, y, heavy ? 5 : 3, -Math.PI / 2, Math.PI * 2, 36, 0.7, sr * 0.24, 22);
+      this.ring(x, y, sr * 1.5, 0.24, [255, 195, 125], 3);
+      this.stain(S_SCORCH, x, y, sr * S.sizeMult * 1.2);
+      return;
+    }
     this.chips(x, y, Math.round(K.chips * k), 0, Math.PI * 2, K.chipSpeed * K.scale, K.chipLife, 2.4 * K.scale);
     this.blood(x, y, Math.round(K.blood * k), 0, Math.PI * 2, K.bloodSpeed * K.scale, K.bloodLife, 2.4 * K.scale);
     // Tank parts: hull plates, two tracks, turret.
@@ -197,6 +198,7 @@ export class GoreFX {
   /** Task 2 — rare bleeding hulk; the explosion is deferred to onPop. */
   canSpurt() { if (!this.goreEnabled) return false; for (const s of this.spurts) if (!s.active) return true; return false; }
   spurt(x: number, y: number, r: number, angle: number, dir: number, tint: RGB, heavy: boolean, type: string) {
+    if (!this.goreEnabled) return;
     const B = GORE_FX.spurt;
     const s = claim(this.spurts, this.cur.sp);
     s.active = true; s.x = x; s.y = y; s.r = r; s.angle = angle; s.dir = dir;
@@ -212,19 +214,24 @@ export class GoreFX {
     const sc = GORE_FX.kill.scale;
     const sr = radius * sc;
     const back = angle + Math.PI;
-    const n = light ? 2 : D.trailStains;
-    for (let i = 0; i < n; i++) {
-      const d = (i / Math.max(1, n - 1)) * D.trailLen * (light ? 0.4 : 1);
-      this.stain(S_SMEAR, x + Math.cos(back) * d, y + Math.sin(back) * d, sr * S.sizeMult * (1 - i * 0.12), angle, 2.6);
+    if (this.goreEnabled) {
+      const n = light ? 2 : D.trailStains;
+      for (let i = 0; i < n; i++) {
+        const d = (i / Math.max(1, n - 1)) * D.trailLen * (light ? 0.4 : 1);
+        this.stain(S_SMEAR, x + Math.cos(back) * d, y + Math.sin(back) * d, sr * S.sizeMult * (1 - i * 0.12), angle, 2.6);
+      }
     }
     if (light) return; // D27 aphid/stinger dash-through stays a minimal puff
     const k = this.sizeScale(radius);
-    this.blood(x, y, Math.round(D.blood * k), angle, D.cone, D.speed * sc, 0.75, 2.8 * sc);
-    this.chips(x, y, Math.round(D.chips * k), angle, D.cone * 1.4, D.speed * 0.8 * sc, 1.0, 2.6 * sc);
+    if (this.goreEnabled) {
+      this.blood(x, y, Math.round(D.blood * k), angle, D.cone, D.speed * sc, 0.75, 2.8 * sc);
+      this.chips(x, y, Math.round(D.chips * k), angle, D.cone * 1.4, D.speed * 0.8 * sc, 1.0, 2.6 * sc);
+      this.stain(S_BLOOD, x, y, sr * S.sizeMult * 1.3);
+    }
     this.sparks(x, y, Math.round(6 * k), angle, D.cone * 2, D.speed * 1.2 * sc, 0.25, GORE_FX.kill.sparkRgb);
     this.flash(x, y, sr * D.flashMult, 0.11, GORE_FX.kill.flashRgb);
-    this.ring(x, y, sr * D.ringMult, 0.22, [255, 90, 60], 3);
-    this.stain(S_BLOOD, x, y, sr * S.sizeMult * 1.3);
+    this.ring(x, y, sr * D.ringMult, 0.22, this.goreEnabled ? [255, 90, 60] : [255, 195, 125], 3);
+    if (!this.goreEnabled) this.smoke(x, y, 3, -Math.PI / 2, Math.PI * 2, 28, 0.55, sr * 0.18, 20);
   }
 
   /** Stage 2 — explosive shell: shockwave ring + short smoke column. */
@@ -240,6 +247,12 @@ export class GoreFX {
   // ---------------- UPDATE ----------------
 
   update(dt: number) {
+    if (!this.goreEnabled) {
+      for (const p of this.parts) if (p.mode === P_BLOOD || p.mode === P_CHIP) p.active = false;
+      for (const c of this.chunks) c.active = false;
+      for (const s of this.stains) if (s.kind !== S_SCORCH) s.active = false;
+      for (const s of this.spurts) s.active = false;
+    }
     const decay = Math.min(1, dt * GORE_FX.kickDecay);
     this.kickX -= this.kickX * decay; this.kickY -= this.kickY * decay;
     if (Math.abs(this.kickX) < 0.05) this.kickX = 0;
@@ -330,6 +343,7 @@ export class GoreFX {
     c.save();
     for (const s of this.stains) {
       if (!s.active || !v.isOnScreen(s.x, s.y, s.size * 2.5)) continue;
+      if (!this.goreEnabled && s.kind !== S_SCORCH) continue;
       const fade = Math.min(1, s.life / S.fadeSec);
       const [sx, sy] = v.juiceToScreen(s.x, s.y);
       const R = s.size * z;
@@ -357,6 +371,7 @@ export class GoreFX {
     // Bleeding hulks — dark wreck silhouette, shaking as it fails.
     const H = GORE_FX.spurt;
     for (const s of this.spurts) {
+      if (!this.goreEnabled) break;
       if (!s.active || !v.isOnScreen(s.x, s.y, s.r * 2)) continue;
       const [sx, sy] = v.juiceToScreen(s.x, s.y);
       const R = s.r * z;
@@ -376,12 +391,13 @@ export class GoreFX {
       c.strokeRect(-R, -R * 0.75, R * 2, R * 1.5);
       c.restore();
     }
-    this.drawChunks(c, v, z, false);
+    if (this.goreEnabled) this.drawChunks(c, v, z, false);
     c.globalAlpha = 1;
     c.restore();
   }
 
   private drawChunks(c: CanvasRenderingContext2D, v: JuiceView, z: number, airborne: boolean) {
+    if (!this.goreEnabled) return;
     const C = GORE_FX.chunks;
     for (const k of this.chunks) {
       if (!k.active || (k.z > 0.5) !== airborne || !v.isOnScreen(k.x, k.y, k.len * 2)) continue;
@@ -460,6 +476,7 @@ export class GoreFX {
     // Solid particles: smoke, blood, chips.
     for (const p of this.parts) {
       if (!p.active || p.mode === P_SPARK || p.mode === P_EMBER || !v.isOnScreen(p.x, p.y, 20)) continue;
+      if (!this.goreEnabled && (p.mode === P_BLOOD || p.mode === P_CHIP)) continue;
       const t = p.life / p.maxLife;
       const [sx, sy] = v.juiceToScreen(p.x, p.y);
       if (p.mode === P_SMOKE) {

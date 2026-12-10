@@ -6,7 +6,7 @@
 // ============================================================
 
 export type JuiceWeapon =
-  | 'MALICE' | 'HELLSTORM' | 'MG' | 'MINIGUN'
+  | 'MALICE' | 'HELLSTORM' | 'MG' | 'HELLFORGE_MG' | 'MINIGUN'
   | 'HEAVY_SHOTGUN' | 'RAIL' | 'HYDRA_HEAVY' | 'SONIC';
 
 export type RGB = [number, number, number];
@@ -50,6 +50,9 @@ export const JUICE = {
                      casing: { count: 2, len: 8, wid: 4, speed: 170, life: 1.3, rgb: RED_HULL, chance: 1 } },
     MG:            { bodyKick: 1.0, kickDecay: 1.4,  flashLen: 14, flashWidth: 5,  flashFrames: 1, flashRgb: [255, 240, 170], lightRadius: 0,
                      casing: { count: 1, len: 4, wid: 2, speed: 190, life: 0.9, rgb: BRASS, chance: 0.8 } },
+    // Hellforge's Auto-MG uses the same feel, but ejects exactly one casing per round.
+    HELLFORGE_MG:  { bodyKick: 1.0, kickDecay: 1.4,  flashLen: 14, flashWidth: 5,  flashFrames: 1, flashRgb: [255, 240, 170], lightRadius: 0,
+                     casing: { count: 1, len: 4, wid: 2, speed: 190, life: 0.9, rgb: BRASS, chance: 1 } },
     MINIGUN:       { bodyKick: 1.0, kickDecay: 1.5,  flashLen: 12, flashWidth: 5,  flashFrames: 1, flashRgb: [255, 200, 110], lightRadius: 0,
                      casing: { count: 1, len: 4, wid: 2, speed: 210, life: 0.8, rgb: BRASS, chance: 0.7 } },
     // Colossal blast — slowest, heaviest shove; three big hulls.
