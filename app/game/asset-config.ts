@@ -2284,7 +2284,7 @@ export const SKIRMISH_TIERS = {
   BEAST_ARMOR_FRAC: 0.35,     // armour plate = this × max HP, soaked before hull
   BEAST_RADIUS_MULT: 1.9,     // × brute radius
   BEAST_DMG_MULT: 1.8,        // contact/charge damage multiplier
-  BEAST_DEVOUR_AT: 0.15,      // dash-devourable once at/below this HP ratio
+  BEAST_DEVOUR_AT: 0.07,      // boss execution opens in the final 7% of hull HP
   BEAST_SPAWN_MIN_DIST: 750,  // arrives at a map-edge point at least this far away
   BEAST_SCRAP: 10,            // scrap burst on death
   XP_BEAST_KILL: 250,         // Veteran XP (× tier XP multiplier)
@@ -2507,6 +2507,8 @@ export const GAME_CONSTANTS = {
   // ===== DEPLOY MAP ECONOMY — Warbonds & Boss Meter (values NOT final) =====
   // Boss Meter capacity: fills across completed missions, then unlocks the boss.
   BOSS_METER_MAX: 100,
+  // Bosses can be executed by devour only in their final 7% of hull health.
+  BOSS_EXECUTION_HP_FRAC: 0.07,
   // Base Warbonds paid for finishing a mission (before the TEETH.REWARD_MULT multiplier).
   WARBOND_MISSION_BASE: 40,
   // Base Boss-Meter points a mission contributes (before the TEETH.REWARD_MULT multiplier).
@@ -2827,11 +2829,6 @@ export const GAME_CONSTANTS = {
 
   // ===== DYNAMIC CAMERA (Phase 35) =====
   CAM_DEFAULT_ZOOM: 2.5,             // Phase 39 — claustrophobic intimacy, you're IN the jaws
-  CAM_CROWD_THRESHOLD: 5,            // nearby enemy count that triggers zoom-out
-  CAM_CROWD_RADIUS: 600,             // px radius around player to count enemies
-  CAM_CROWD_ZOOM: 0.50,              // zoom-out multiplier during crowd engagement (2.5*0.50 = 1.25 — max zoom-out still intimate)
-  CAM_CROWD_LERP_IN: 5.0,            // how fast we pull out when crowd detected
-  CAM_CROWD_LERP_OUT: 3.5,           // how fast we settle back to default (slower for cinematic feel)
   // TANK-FEEL SWEEP — weighted camera follow. The camera eases toward the hull
   // (instead of hard-snapping every frame) and leads slightly into the drive
   // direction so the tank feels like it has mass. Snaps instantly on spawn/teleport.
@@ -3082,11 +3079,10 @@ export const GAME_CONSTANTS = {
   PACK_DASH_RADIUS: 180,           // reach (px) of the dash-strike forward sweep
   PACK_DASH_SHAKE: 9,              // screen shake on dash-strike
 
-  // ── JACKAL — HUNTER VISION Q ability (night-vision + IR + camera pan-out) ──
+  // ── JACKAL — HUNTER VISION Q ability (night-vision + IR) ──
   JACKAL_HUNT_SHOTS: 3,            // boosted rail shots before HUNTER VISION wears off
   JACKAL_HUNT_FIRE_MULT: 0.5,      // rail cadence multiplier while hunting (0.5 = 2x fire rate)
   JACKAL_HUNT_DMG_MULT: 2,         // rail damage multiplier while hunting (double power)
-  JACKAL_HUNT_ZOOM: 0.62,          // camera zoom multiplier while hunting (<1 pans OUT to reveal the map)
   JACKAL_HUNT_MAX_DURATION: 8,     // safety auto-expire (sec) if the shots are never spent
 
   // ── YELLOW RIG — TACTICAL GRENADE LAUNCHER (EMP/stun support, bound to Q) ──
@@ -3645,6 +3641,14 @@ export const GAME_CONSTANTS = {
   BASTION_TRACK_WEAK: 2.0,           // tracks / backside (ram recovery window)
   BASTION_CORE_WEAK: 3.0,            // exposed core in MELTDOWN
   BASTION_CANNON_WEAK: 1.5,          // cannon base (folded into general in this pass)
+  // Close-range air-aura counterattack (shared across all phases)
+  BASTION_AIR_AURA_TRIGGER_RADIUS: 180,
+  BASTION_AIR_AURA_RADIUS: 195,
+  BASTION_AIR_AURA_TELEGRAPH: 0.55,
+  BASTION_AIR_AURA_DURATION: 0.45,
+  BASTION_AIR_AURA_COOLDOWN: 5.8,
+  BASTION_AIR_AURA_DAMAGE: 28,
+  BASTION_AIR_AURA_PUSH: 440,
   // Phase 1 ARTILLERY
   BASTION_P1_CANNON_CHARGE: 2.0,     // charge time before the shell lands
   BASTION_P1_MARKER_LEAD: 1.2,       // marker appears 1.2s into charge (0.8s to clear)
@@ -3683,6 +3687,14 @@ export const GAME_CONSTANTS = {
   TRIAD_NAME: 'THE TRIAD',
   TRIAD_SCORE: 12000,                // squad payout for wiping all three
   TRIAD_ARENA_MARGIN: 90,            // keep the fight in the open 'Ambush Pit'
+  TRIAD_ORBIT_SPEED: 0.16,           // slow shared rotation keeps the three attack sectors moving
+  TRIAD_SEPARATION_RADIUS: 220,      // soft personal space: repel rather than hard-separate
+  TRIAD_SEPARATION_STEER: 1.1,
+  TRIAD_VANGUARD_ORBIT_DIST: 42,     // close enough to retain its existing contact attack
+  TRIAD_AGGRO_SPEED_PER_LOSS: 0.15,
+  TRIAD_AGGRO_FIRE_RATE_PER_LOSS: 0.20,
+  TRIAD_AGGRO_GLOW: 0.32,
+  TRIAD_LAST_STAND_GLOW: 0.48,
   // VANGUARD — frontal-shield bruiser
   TRIAD_VANGUARD_HP: 3500,
   TRIAD_VANGUARD_RADIUS: 34,
@@ -3729,11 +3741,16 @@ export const GAME_CONSTANTS = {
   // Phase 1 — DASH DUEL (armored chassis, head still seated)
   UMBRA_CHASSIS_HP: 6000,            // chassis hull for the duel phase
   UMBRA_HEADDETACH_THRESH: 0.55,     // DashDuel -> HeadDetached when chassis HP <= 55%
-  UMBRA_P1_FIRE_CD: 1.5,             // base seconds between chassis cannon volleys
-  UMBRA_P1_FAN: 3,                   // pellets in the chassis fan volley
-  UMBRA_P1_BULLET_SPEED: 300,        // px/s chassis projectile
-  UMBRA_P1_BULLET_DMG: 14,           // chassis projectile damage
+  UMBRA_P1_FIRE_CD: 1.15,            // base seconds between chassis pellet fans
+  UMBRA_P1_FAN: 5,                   // pellets in the wider, dodgeable chassis fan
+  UMBRA_P1_FAN_SPREAD: 0.82,         // radians across the fan
+  UMBRA_P1_BULLET_SPEED: 260,        // px/s chassis projectile
+  UMBRA_P1_BULLET_DMG: 5,            // deliberately light damage per pellet
   UMBRA_CHASSIS_SPEED: 70,           // slow menacing advance/reposition
+  UMBRA_TELEPORT_FIRST_DELAY: 2.8,   // first tell follows the opening duel
+  UMBRA_TELEPORT_COOLDOWN: 5.4,      // seconds between safe repositioning teleports
+  UMBRA_TELEPORT_TELEGRAPH: 0.55,    // destination warning duration
+  UMBRA_TELEPORT_DISTANCE: 320,      // desired distance from the player on arrival
   // Phase 1b — HEAD DETACHED (orbits chassis, buffs it, destructible)
   UMBRA_HEAD_HP: 1500,               // head hull (scaled up from the 300 draft for this game)
   UMBRA_HEAD_RADIUS_MULT: 1.3,       // head is smaller than the chassis
@@ -3741,7 +3758,7 @@ export const GAME_CONSTANTS = {
   UMBRA_HEAD_ORBIT_SPEED: 2.2,       // rad/s orbit angular speed
   UMBRA_HEAD_ANCHOR_LERP: 0.05,      // damped follow of the orbit center (fixes jitter)
   UMBRA_HEAD_BUFF_INTERVAL: 4.0,     // seconds between chassis buff ticks
-  UMBRA_HEAD_FIRE_CD: 1.2,           // head lays down its own harassing fire
+  UMBRA_HEAD_FIRE_CD: 0.95,          // head adds more frequent, low-damage harassment
   UMBRA_BUFF_FIRE_BONUS: 0.25,       // +25% fire-rate per tick (as a multiplier step)
   UMBRA_BUFF_RESIST_BONUS: 0.10,     // +10% resist per tick
   UMBRA_BUFF_FIRE_MAX: 2.0,          // fire-rate multiplier cap
@@ -3753,10 +3770,21 @@ export const GAME_CONSTANTS = {
   UMBRA_DAMAGE_PHASES_TO_GLOW: 3,    // completed damage windows before ChompReady
   UMBRA_STRAFE_DURATION: 6.0,        // strafe wave length (s)
   UMBRA_DAMAGE_WINDOW_DURATION: 4.5, // damage-window wave length (s)
-  UMBRA_BH_FIRE_INTERVAL: 0.45,      // burst spacing in a strafe wave
-  UMBRA_BH_BULLETS_PER_BURST: 14,    // radial bullets per burst
-  UMBRA_BH_BULLET_SPEED: 220,        // px/s bullet-hell projectile
-  UMBRA_BH_BULLET_DMG: 16,
+  UMBRA_BH_FIRE_INTERVAL: 0.4,       // burst spacing in a strafe wave
+  UMBRA_BH_BULLETS_PER_BURST: 20,   // dense radial rings; a deliberate gap stays open
+  UMBRA_BH_BULLET_SPEED: 190,        // slower projectiles leave time to dodge
+  UMBRA_BH_BULLET_DMG: 4,            // light per-hit damage for the denser patterns
+  UMBRA_BH_GAP_HALF_ANGLE: 0.3,      // protected corridor aimed toward the player
+  UMBRA_PATTERN_FIRST_DELAY: 0.8,    // initial grace before the first aimed pattern
+  UMBRA_PATTERN_INTERVAL: 1.65,      // time between warned fan/lane patterns
+  UMBRA_PATTERN_TELEGRAPH: 0.55,     // visible aiming tell before each pattern
+  UMBRA_PATTERN_FAN_COUNT: 9,        // broad fan leaves lateral dodge gaps
+  UMBRA_PATTERN_FAN_SPREAD: 1.12,    // radians across the broad fan
+  UMBRA_PATTERN_LANE_COUNT: 5,       // pellets in each of three separated lanes
+  UMBRA_PATTERN_LANE_SPREAD: 0.16,   // radians within each lane
+  UMBRA_PATTERN_LANE_ANGLE: 0.58,    // radians between the center and side lanes
+  UMBRA_PATTERN_BULLET_SPEED: 185,   // px/s for warned aimed patterns
+  UMBRA_PATTERN_BULLET_DMG: 4,
   // Phase 3 — CHOMP READY (dash into the open maw)
   UMBRA_CHOMP_RADIUS: 150,           // dash-in trigger radius around the alien core
   UMBRA_CHOMP_TIMEOUT: 6.0,          // uncommitted window drops back to a strafe wave

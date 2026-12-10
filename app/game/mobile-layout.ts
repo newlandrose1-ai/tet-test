@@ -35,21 +35,12 @@ export interface MobileLayout {
   aimZone: { cx: number; cy: number; r: number };
   /** Rounded pause button (top-right). */
   pause: MobileRect;
-  /** Camera zoom toggle (left of pause). */
-  zoom: MobileRect;
 }
 
-/** Non-desktop camera field of view. Each step guarantees at least `span` world units across the
- *  long screen axis and span×9/16 across the short axis, independent of screen size and pixel
- *  density — WIDE ≈ a 1080p desktop view, MAX is pulled well past it. Cycled by the ZOOM button.
- *  Index 0 is the default. All values PROPOSED. */
-export const MOBILE_ZOOM_LEVELS: { span: number; label: string }[] = [
-  { span: 1500, label: 'WIDE' },
-  { span: 2100, label: 'MAX' },
-  { span: 1100, label: 'NEAR' },
-];
+/** Fixed non-desktop camera field of view: the game's NEAR framing, in world units. */
+export const MOBILE_NEAR_FOV_SPAN = 1100;
 
-/** Camera zoom (canvas px per world unit) that fits the given FOV span into a canvas. */
+/** Camera scale that fits the fixed world-unit FOV into the current screen dimensions. */
 export function mobileFovZoom(canvasW: number, canvasH: number, span: number): number {
   const long = Math.max(canvasW, canvasH);
   const short = Math.min(canvasW, canvasH);
@@ -124,7 +115,7 @@ export function computeMobileLayout(w: number, h: number): MobileLayout {
 
   // Compact thumb cluster, clear of the notch / home bar. Anchor = FIRE, fanned up and inward;
   // 2.3R spacing (PROPOSED) — nearestButton resolves overlapping 1.35× touch circles by distance.
-  // Left-handed mode mirrors the cluster to the bottom-left (pause/zoom stay top-right).
+  // Left-handed mode mirrors the cluster to the bottom-left; pause stays top-right.
   const side = prefLeft ? -1 : 1;
   const ax = prefLeft ? R * 1.5 + safeL : w - R * 1.5 - safeR;
   const ay = h - R * 1.5 - safeB;
@@ -143,10 +134,7 @@ export function computeMobileLayout(w: number, h: number): MobileLayout {
   const ph = Math.max(38 * s, base * 0.062);
   const pause: MobileRect = { x: w - pw - R * 0.5 - safeR, y: R * 0.5 + safeT, w: pw, h: ph };
 
-  const zw = Math.max(84 * s, base * 0.15);
-  const zoom: MobileRect = { x: pause.x - zw - R * 0.3, y: pause.y, w: zw, h: ph };
-
-  cachedLayout = { stickRadius, deadzone: 0.22, aimDeadzone: AIM_DEADZONE, buttons, aimZone, pause, zoom };
+  cachedLayout = { stickRadius, deadzone: 0.22, aimDeadzone: AIM_DEADZONE, buttons, aimZone, pause };
   cachedW = w; cachedH = h; cachedV = v; cachedP = prefsVersion;
   return cachedLayout;
 }

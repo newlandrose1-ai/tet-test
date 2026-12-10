@@ -3,7 +3,7 @@
 // Core game loop, physics, collision, state management
 // NO rendering code here - only game logic
 // =====================================================
-import { mobileFovZoom, getMobilePrefs, cycleMobileControlSize, setMobileLeftHanded } from './mobile-layout';
+import { MOBILE_NEAR_FOV_SPAN, mobileFovZoom, getMobilePrefs, cycleMobileControlSize, setMobileLeftHanded } from './mobile-layout';
 
 import {
   Player, Enemy, Bullet, Particle, ScreenShake, HitstopState,
@@ -498,8 +498,6 @@ export class GameEngine {
   private bulletSmokeTimers: Map<number, number> = new Map();
 
   // ===== Phase 35 — Dynamic Camera =====
-  private camCrowdZoom: number = 1.0;   // current crowd engagement zoom factor (< 1 = wider)
-  private camNearbyEnemies: number = 0; // cached count of enemies within CAM_CROWD_RADIUS
   // PERF/FEEL SWEEP — smoothed follow camera (eased position + velocity look-ahead + recoil nudge).
   private camX: number = 0;
   private camY: number = 0;
@@ -764,7 +762,7 @@ export class GameEngine {
   private _jackalQActive: boolean = false;   // acquisition sweep in progress
   private jackalQTimer: number = 0;          // acquisition countdown before the volley
   private jackalLocks: number[] = [];        // locked enemy ids (snapshot)
-  private jackalHuntActive: boolean = false; // HUNTER VISION active (night-vision + IR + zoom-out)
+  private jackalHuntActive: boolean = false; // HUNTER VISION active (night-vision + IR)
   private jackalHuntShotsLeft: number = 0;    // boosted rail shots remaining before it wears off
   private jackalHuntTimer: number = 0;        // safety auto-expire timer for HUNTER VISION
   // ===== HYDRA ULTRA chassis state (rapid cannon + triple heavy + glaive + SPLITSCAPE Q) =====
@@ -5333,8 +5331,6 @@ export class GameEngine {
     this.bulletSmokeTimers.clear();
     this.enemiesKilled = 0;
     this.wavesCleared = 0;
-    this.camCrowdZoom = 1.0;
-    this.camNearbyEnemies = 0;
     this.deflectLockoutTimer = 0;
     this.deflectFlashTimer = 0;
     this.lastEnemyZoom = 1.0;
@@ -5515,8 +5511,6 @@ export class GameEngine {
     this.bulletSmokeTimers.clear();
     this.enemiesKilled = 0;
     this.wavesCleared = 0;
-    this.camCrowdZoom = 1.0;
-    this.camNearbyEnemies = 0;
     this.deflectLockoutTimer = 0;
     this.deflectFlashTimer = 0;
     this.lastEnemyZoom = 1.0;
@@ -5568,10 +5562,10 @@ export class GameEngine {
     } else if (bossType === 'TRIAD') {
       // THE TRIAD — gank squad of three deploys in a wedge around the standoff point.
       const cx = GC.ARENA_WIDTH / 2;
-      const cy = GC.ARENA_HEIGHT / 2 - 300;
+      const cy = GC.ARENA_HEIGHT / 2 - 340;
       const vId = this.spawnEnemy(EnemyType.VANGUARD, { pos: { x: cx, y: cy }, boss: true });
-      const sId = this.spawnEnemy(EnemyType.STALKER, { pos: { x: cx - 220, y: cy - 60 }, boss: true });
-      const wId = this.spawnEnemy(EnemyType.WEAVER, { pos: { x: cx + 210, y: cy - 80 }, boss: true });
+      const sId = this.spawnEnemy(EnemyType.STALKER, { pos: { x: cx - 360, y: cy + 520 }, boss: true });
+      const wId = this.spawnEnemy(EnemyType.WEAVER, { pos: { x: cx + 360, y: cy + 520 }, boss: true });
       this.triadEnemyIds = [vId, sId, wId];
       this._triadSpawnTime = this.gameTime;
       this.bossEnemyId = null;
@@ -5658,8 +5652,6 @@ export class GameEngine {
     this.bulletSmokeTimers.clear();
     this.enemiesKilled = 0;
     this.wavesCleared = 0;
-    this.camCrowdZoom = 1.0;
-    this.camNearbyEnemies = 0;
     this.deflectLockoutTimer = 0;
     this.deflectFlashTimer = 0;
     this.lastEnemyZoom = 1.0;
@@ -5916,8 +5908,6 @@ export class GameEngine {
     this.bulletSmokeTimers.clear();
     this.enemiesKilled = 0;
     this.wavesCleared = 0;
-    this.camCrowdZoom = 1.0;
-    this.camNearbyEnemies = 0;
     this.deflectLockoutTimer = 0;
     this.deflectFlashTimer = 0;
     this.lastEnemyZoom = 1.0;
@@ -7949,14 +7939,30 @@ export class GameEngine {
   // DEVOUR SYSTEM
   // ========================
 
+  private isBossEnemy(enemy: Enemy): boolean {
+    // Jennifer is the legacy apex boss that predates the shared isBoss flag.
+    return !!enemy.isBoss || enemy.type === EnemyType.JENNIFER;
+  }
+
+  private isBossExecutionReady(enemy: Enemy): boolean {
+    // The Pit has its own boss entity and devour rules; keep it outside boss-arena execution gating.
+    if (this.onslaughtMode) return true;
+    return this.isBossEnemy(enemy) && enemy.maxHp > 0
+      && enemy.hp / enemy.maxHp <= GC.BOSS_EXECUTION_HP_FRAC;
+  }
+
   private checkDevourDuringDash() {
     const p = this.player;
     if (this.rigMods.bruiser) { this.bruiserDashRam(); return; } // BRUISER — ram, no bite
     for (const e of this.enemies) {
       if (!e.alive) continue;
       let fireCrack = false;
+      const isBoss = this.isBossEnemy(e);
+      if (isBoss && !this.isBossExecutionReady(e)) continue;
       // Can devour FODDER always. BRUTE only below threshold. Never ARTILLERY/WRAITH.
-      if (e.type === EnemyType.FODDER) {
+      if (isBoss) {
+        // Bosses share one execution window regardless of their archetype's normal bite rules.
+      } else if (e.type === EnemyType.FODDER) {
         // Always devourable
       } else if (e.type === EnemyType.BRUTE) {
         // Only devourable below HP threshold — UNLESS fire-charge or METEOR cracks the hull open.
@@ -8196,6 +8202,8 @@ export class GameEngine {
   }
 
   private devourEnemy(enemy: Enemy) {
+    // Final invariant: no player-side bite/finisher can consume a boss above 7% HP.
+    if (this.isBossEnemy(enemy) && !this.isBossExecutionReady(enemy)) return;
     const p = this.player;
     // ===== AMBUSH check (Intimate Predator) =====
     // Capture awareness BEFORE the kill. Devouring prey that never saw you
@@ -8484,6 +8492,7 @@ export class GameEngine {
     let bestGap = Infinity;
     for (const e of this.enemies) {
       if (!e.alive) continue;
+      if (this.isBossEnemy(e) && !this.isBossExecutionReady(e)) continue;
       if (e.type === EnemyType.WRAITH) continue; // incorporeal — cannot be seized
       const weakened = e.hp / e.maxHp <= GC.CHOMP_WEAKENED_HP_FRAC;
       const stunned = e.isStunned || e.stunTimer > 0;
@@ -8502,6 +8511,7 @@ export class GameEngine {
   }
 
   private triggerChomp(enemy: Enemy) {
+    if (this.isBossEnemy(enemy) && !this.isBossExecutionReady(enemy)) return;
     const p = this.player;
     this.chompActive = true;
     this.chompTargetId = enemy.id;
@@ -8612,6 +8622,10 @@ export class GameEngine {
   }
 
   private finishChomp(enemy: Enemy) {
+    if (this.isBossEnemy(enemy) && !this.isBossExecutionReady(enemy)) {
+      this.endChomp();
+      return;
+    }
     // Final destruction — route through the standard devour payoff (heal / score / scrap / bloodlust).
     this.spawnParticlesAt(enemy.x, enemy.y, 'DEVOUR_SPARKS');
     // Elite / apex prey earn a climactic execution stinger + extra gore spray.
@@ -8702,6 +8716,7 @@ export class GameEngine {
    *  Called from checkDeflectDuringDash when the player hits a non-devourable elite. */
   private checkLatchTrigger(enemy: Enemy): boolean {
     if (this.latchActive || this.latchCooldown > 0 || this.chompActive) return false;
+    if (this.isBossEnemy(enemy) && !this.isBossExecutionReady(enemy)) return false;
     // Only elites (not Jennifer — she has her own duel system)
     const isLatchable = enemy.type === EnemyType.BRUTE || enemy.type === EnemyType.ARTILLERY
       || enemy.type === EnemyType.INFILTRATOR;
@@ -8843,6 +8858,8 @@ export class GameEngine {
       const cdistSq = cdx * cdx + cdy * cdy;
       const contactR = enemy.radius + other.radius + GC.LATCH_COLLISION_RADIUS;
       if (cdistSq >= contactR * contactR) continue;
+      // Latch roadkill must not consume a boss before its execution window.
+      if (this.isBossEnemy(other) && !this.isBossExecutionReady(other)) continue;
 
       // Jennifer is immune to roadkill (she’s the apex)
       if (other.type === EnemyType.JENNIFER) {
@@ -14144,7 +14161,7 @@ export class GameEngine {
         this.triggerShake(front ? 4 : 2.5, 0.08);
         this.audio.playEnemyHit();
         if (e.alive && e.hp <= 0) {
-          if (e.isBoss) this.creditEnemyKill(e);
+          if (this.isBossEnemy(e)) this.creditEnemyKill(e);
           else this.devourEnemy(e); // heal + dash-kill refund; chomp/hit-stop suppressed by _bruiserNoChomp
         } else {
           this.spawnDamageNumber(e.x, e.y - e.radius, Math.round(dmg), false, false);
@@ -19021,6 +19038,8 @@ export class GameEngine {
     // Waiting does not make the problem disappear — it makes the mirror stronger.
     target.alive = false;
     target.hp = 0;
+    // This enemy-owned lethal path bypasses shared kill credit; never let it erase a seal key.
+    this.maybeAwardKeyFragment(target);
     this.enemiesKilled++;
     this.addSkirmishKillThreat(target.type);
     this.creditWaveKill(target.id);
@@ -19653,6 +19672,8 @@ export class GameEngine {
 
           if (e.hp <= 0) {
             e.alive = false;
+            // Normal cannon/shotgun kills bypass creditEnemyKill; keep seal drops consistent.
+            this.maybeAwardKeyFragment(e);
             this.enemiesKilled++;
             this.bumpRigStat('totalKills');
             // HELLSTORM pellet = secondary-weapon kill (BEHEMOTH); cannon round = primary (JACKAL).
@@ -19777,7 +19798,8 @@ export class GameEngine {
         const dy = this.player.y - e.y;
         const dist = Math.sqrt(dx * dx + dy * dy);
         if (dist < this.player.radius + e.radius) {
-          e.aiTimer -= 1 / 60;
+          const triadRate = e.triad ? this.triadAttackRateMultiplier(e.triad) : 1;
+          e.aiTimer -= triadRate / 60;
           let contactDmg: number;
           let contactCooldown: number;
           if (e.type === EnemyType.BRUTE) {
@@ -19850,7 +19872,7 @@ export class GameEngine {
           contactDmg = Math.floor(contactDmg * (e.eliteDmgMult ?? 1));
           if (e.aiTimer <= 0) {
             this.damagePlayer(contactDmg);
-            e.aiTimer = contactCooldown;
+            e.aiTimer = contactCooldown / triadRate;
             // ENEMY PHASE — WRAITH hit-and-run: landing a hit starts a disengage window
             // so it peels off and re-orbits instead of grinding on the player's hull.
             if (e.type === EnemyType.WRAITH) {
@@ -19908,6 +19930,55 @@ export class GameEngine {
 
     // --- Cannon charge/impact (shared across phases that use it) ---
     this.bastionCannonTick(e, dt);
+    // --- Close-range air aura (shared across all phases) ---
+    this.bastionAirAuraTick(e, dt);
+  }
+
+  /** Warn, then release a short-range pressure wave when the player crowds the fortress. */
+  private bastionAirAuraTick(e: Enemy, dt: number) {
+    const b = e.bastion;
+    if (!b) return;
+    const p = this.player;
+    if (b.airAuraCooldown > 0) b.airAuraCooldown = Math.max(0, b.airAuraCooldown - dt);
+
+    if (b.airAuraTelegraph > 0) {
+      b.airAuraTelegraph = Math.max(0, b.airAuraTelegraph - dt);
+      if (b.airAuraTelegraph > 0) return;
+      b.airAuraActive = GC.BASTION_AIR_AURA_DURATION;
+      b.airAuraHitPlayer = false;
+      this.triggerShake(5, 0.16);
+      this.audio.playBruteStomp();
+      this.spawnParticlesAt(e.x, e.y, 'DASH_IMPACT');
+    }
+
+    if (b.airAuraActive > 0) {
+      b.airAuraActive = Math.max(0, b.airAuraActive - dt);
+      const dx = p.x - e.x, dy = p.y - e.y;
+      const reach = GC.BASTION_AIR_AURA_RADIUS + p.radius;
+      if (p.alive && !b.airAuraHitPlayer && dx * dx + dy * dy <= reach * reach) {
+        b.airAuraHitPlayer = true;
+        const distance = Math.hypot(dx, dy) || 1;
+        p.vx += (dx / distance) * GC.BASTION_AIR_AURA_PUSH;
+        p.vy += (dy / distance) * GC.BASTION_AIR_AURA_PUSH;
+        if (!p.iFrames) this.damagePlayer(GC.BASTION_AIR_AURA_DAMAGE);
+        this.spawnParticlesAt(p.x, p.y, 'ENTRANCE_DUST');
+        this.triggerShake(8, 0.18);
+      }
+      return;
+    }
+
+    // Keep attack tells legible: don't layer the aura windup over a ram or cannon tell.
+    if (b.airAuraCooldown > 0 || b.ramWindup > 0 || b.ramActive > 0
+        || b.cannonCharge > 0 || b.barrageLeft > 0 || !p.alive) return;
+    const dx = p.x - e.x, dy = p.y - e.y;
+    const trigger = GC.BASTION_AIR_AURA_TRIGGER_RADIUS;
+    if (dx * dx + dy * dy <= trigger * trigger) {
+      b.airAuraTelegraph = GC.BASTION_AIR_AURA_TELEGRAPH;
+      b.airAuraCooldown = GC.BASTION_AIR_AURA_COOLDOWN;
+      b.airAuraHitPlayer = false;
+      this.audio.playBruteCharge();
+      this.spawnParticlesAt(e.x, e.y, 'MALICE_MUZZLE');
+    }
   }
 
   /** Advance the Bastion to the next phase when HP crosses a threshold. */
@@ -20281,6 +20352,9 @@ export class GameEngine {
     return {
       role,
       decisionTimer: 0,
+      orbitAngle: null,
+      aggroStacks: 0,
+      aggroGlow: 0,
       cloaked: false,
       cloakAlpha: 1,
       cloakTimer: GC.TRIAD_STALKER_UNCLOAK_TIME,
@@ -20306,6 +20380,115 @@ export class GameEngine {
     return from + Math.sign(d) * maxStep;
   }
 
+  private triadSpeedMultiplier(t: TriadState): number {
+    return 1 + GC.TRIAD_AGGRO_SPEED_PER_LOSS * t.aggroStacks;
+  }
+
+  private triadAttackRateMultiplier(t: TriadState): number {
+    return 1 + GC.TRIAD_AGGRO_FIRE_RATE_PER_LOSS * t.aggroStacks;
+  }
+
+  /** Soft repulsion that nudges squadmates apart without making close contact impossible. */
+  private triadSeparationVector(enemy: Enemy): Vec2 {
+    let sx = 0, sy = 0;
+    const minDist = GC.TRIAD_SEPARATION_RADIUS;
+    for (const id of this.triadEnemyIds) {
+      if (id === enemy.id) continue;
+      const ally = this.enemies.find(candidate => candidate.id === id);
+      if (!ally || !ally.alive) continue;
+      let dx = enemy.x - ally.x, dy = enemy.y - ally.y;
+      let dist = Math.hypot(dx, dy);
+      if (dist >= minDist) continue;
+      if (dist < 0.001) {
+        dx = enemy.id < ally.id ? -1 : 1;
+        dy = 0;
+        dist = 1;
+      }
+      const strength = ((minDist - dist) / minDist) * GC.TRIAD_SEPARATION_STEER;
+      sx += (dx / dist) * strength;
+      sy += (dy / dist) * strength;
+    }
+    return { x: sx, y: sy };
+  }
+
+  /** Pursue a slowly rotating role-specific sector while yielding to nearby allies. */
+  private triadSlotMoveVector(enemy: Enemy, t: TriadState, radius: number): Vec2 {
+    const angle = t.orbitAngle ?? Math.atan2(enemy.y - this.player.y, enemy.x - this.player.x);
+    const targetX = this.player.x + Math.cos(angle) * radius;
+    const targetY = this.player.y + Math.sin(angle) * radius;
+    const dx = targetX - enemy.x, dy = targetY - enemy.y;
+    const dist = Math.hypot(dx, dy);
+    const separation = this.triadSeparationVector(enemy);
+    let mx = (dist > 0.001 ? dx / dist : 0) + separation.x;
+    let my = (dist > 0.001 ? dy / dist : 0) + separation.y;
+    const mag = Math.hypot(mx, my);
+    if (mag > 1) { mx /= mag; my /= mag; }
+    return { x: mx, y: my };
+  }
+
+  /** Warn at a clear landing point, then blink Umbra away from the player and arena edges. */
+  private updateUmbraTeleport(e: Enemy, u: UmbraState, dt: number): boolean {
+    if (u.teleportFlash > 0) u.teleportFlash = Math.max(0, u.teleportFlash - dt);
+    if (u.phase !== UmbraPhase.DASH_DUEL && u.phase !== UmbraPhase.HEAD_DETACHED && u.phase !== UmbraPhase.BULLET_HELL) return false;
+
+    if (u.teleportTelegraph > 0) {
+      e.vx = 0; e.vy = 0;
+      u.teleportTelegraph = Math.max(0, u.teleportTelegraph - dt);
+      if (u.teleportTelegraph <= 0) {
+        const oldX = e.x, oldY = e.y;
+        e.x = u.teleportTargetX;
+        e.y = u.teleportTargetY;
+        e.vx = 0; e.vy = 0;
+        u.teleportFlash = 0.42;
+        u.teleportCooldown = GC.UMBRA_TELEPORT_COOLDOWN;
+        u.teleportCount++;
+        this.spawnParticlesAt(oldX, oldY, 'MUZZLE_FLASH');
+        this.spawnParticlesAt(e.x, e.y, 'MUZZLE_FLASH');
+        this.audio.playInfiltratorDash();
+        this.triggerShake(4, 0.1);
+      }
+      return true;
+    }
+
+    u.teleportCooldown = Math.max(0, u.teleportCooldown - dt);
+    // Avoid stacking the teleport warning on top of a projectile-pattern warning.
+    if (u.patternTelegraph > 0 || u.teleportCooldown > 0) return false;
+
+    const p = this.player;
+    const margin = e.radius + 50;
+    const minimumDistance = e.radius + p.radius + 70;
+    const awayAngle = Math.atan2(e.y - p.y, e.x - p.x);
+    const preferredTurn = u.teleportCount % 2 === 0 ? 2.15 : -2.15;
+    let bestX = e.x, bestY = e.y;
+    let safeFound = false;
+
+    // Test a full set of sectors; clamping keeps the landing inside the arena.
+    for (let i = 0; i < 8; i++) {
+      const angle = awayAngle + preferredTurn + i * (Math.PI / 4);
+      const rawX = p.x + Math.cos(angle) * GC.UMBRA_TELEPORT_DISTANCE;
+      const rawY = p.y + Math.sin(angle) * GC.UMBRA_TELEPORT_DISTANCE;
+      const tx = Math.max(margin, Math.min(this.worldW - margin, rawX));
+      const ty = Math.max(margin, Math.min(this.worldH - margin, rawY));
+      const playerDistance = Math.hypot(tx - p.x, ty - p.y);
+      const overlapsAlly = this.enemies.some(other => other.alive && other.id !== e.id
+        && Math.hypot(tx - other.x, ty - other.y) < e.radius + other.radius + 35);
+      if (playerDistance >= minimumDistance && !overlapsAlly) {
+        bestX = tx; bestY = ty; safeFound = true; break;
+      }
+    }
+
+    // If the arena is unusually cramped, stay put rather than landing unsafely.
+    if (!safeFound) {
+      bestX = e.x; bestY = e.y;
+    }
+    u.teleportTargetX = bestX;
+    u.teleportTargetY = bestY;
+    u.teleportTelegraph = GC.UMBRA_TELEPORT_TELEGRAPH;
+    this.spawnParticlesAt(bestX, bestY, 'MUZZLE_FLASH');
+    this.audio.playInfiltratorDashTelegraph();
+    return true;
+  }
+
   // ===================== UMBRA — apex final boss =====================
   // Stage 1: Phase 1 DASH_DUEL only. Armored predator-mask chassis holds a
   // menacing mid-range standoff, tracks the player, and fires suppressive
@@ -20328,6 +20511,7 @@ export class GameEngine {
     const dist = Math.hypot(dx, dy) || 1;
     // The mask always tracks its prey.
     e.angle = Math.atan2(dy, dx);
+    if (this.updateUmbraTeleport(e, u, dt)) return;
 
     // --- Phase 1: DASH_DUEL / HEAD_DETACHED — mid-range standoff + pellet fans. ---
     if (u.phase === UmbraPhase.DASH_DUEL || u.phase === UmbraPhase.HEAD_DETACHED) {
@@ -20403,8 +20587,14 @@ export class GameEngine {
             // --- Transition to CHOMP_READY (Stage 4). ---
             u.phase = UmbraPhase.CHOMP_READY;
             u.vulnerable = false;
+            u.patternTelegraph = 0;
             u.waveTimer = GC.UMBRA_CHOMP_TIMEOUT;
-            this.addKillNotification('⚠ THE JAW OPENS — DASH IN', '#FF5533');
+            this.addKillNotification(
+              this.isBossExecutionReady(e)
+                ? '⚠ EXECUTION WINDOW — DASH IN'
+                : '⚠ JAW OPENS — EXECUTION REQUIRES 7% HP',
+              '#FF5533',
+            );
             this.triggerShake(12, 0.6);
           } else {
             // Back to STRAFE for another cycle.
@@ -20417,6 +20607,8 @@ export class GameEngine {
           }
         }
       }
+
+      this.updateUmbraPattern(e, u, dt);
 
       // Clamp to arena
       e.x = Math.max(e.radius, Math.min(this.worldW - e.radius, e.x));
@@ -20435,7 +20627,7 @@ export class GameEngine {
       e.y = Math.max(e.radius, Math.min(this.worldH - e.radius, e.y));
 
       // --- DASH-IN KILL CHECK: player dashing + within chomp radius ---
-      if (p.isDashing && dist <= GC.UMBRA_CHOMP_RADIUS) {
+      if (p.isDashing && dist <= GC.UMBRA_CHOMP_RADIUS && this.isBossExecutionReady(e)) {
         u.phase = UmbraPhase.DEFEATED;
         // Death sequence — heavy shake + particles, then boss dies
         this.triggerShake(30, 1.2);
@@ -20502,6 +20694,9 @@ export class GameEngine {
         u.waveTimer = GC.UMBRA_STRAFE_DURATION;
         u.burstTimer = 0;
         u.spinPhase = 0;
+        u.patternTimer = GC.UMBRA_PATTERN_FIRST_DELAY;
+        u.patternTelegraph = 0;
+        u.patternIndex = 1;
         u.fireCd = 999;
         this.addKillNotification('THE ALIEN CORE REVEALED', '#E8B23A');
         this.addKillNotification('SURVIVE THE ASSAULT', '#FF5533');
@@ -20578,26 +20773,57 @@ export class GameEngine {
     }
   }
 
-  /** UMBRA Phase-1 suppressive pellet fan aimed at the player. */
-  private umbraFireFan(e: Enemy) {
-    const u = e.umbra; if (!u) return;
-    const p = this.player;
-    const base = Math.atan2(p.y - e.y, p.x - e.x);
-    const n = Math.max(1, GC.UMBRA_P1_FAN);
-    const spread = 0.32;
+  /** Begin a warned fan/lane pattern, then fire along its locked direction. */
+  private updateUmbraPattern(e: Enemy, u: UmbraState, dt: number) {
+    if (u.phase !== UmbraPhase.BULLET_HELL) return;
+    if (u.patternTelegraph > 0) {
+      u.patternTelegraph = Math.max(0, u.patternTelegraph - dt);
+      if (u.patternTelegraph <= 0) this.umbraFirePattern(e, u);
+      return;
+    }
+
+    u.patternTimer -= dt;
+    if (u.patternTimer <= 0) {
+      u.patternIndex = (u.patternIndex + 1) % 2;
+      u.patternAngle = Math.atan2(this.player.y - e.y, this.player.x - e.x);
+      u.patternTelegraph = GC.UMBRA_PATTERN_TELEGRAPH;
+      u.patternTimer = GC.UMBRA_PATTERN_INTERVAL * (u.waveType === UmbraWaveType.DAMAGE_WINDOW ? 1.35 : 1);
+      this.audio.playInfiltratorDashTelegraph();
+    }
+  }
+
+  private umbraFirePattern(e: Enemy, u: UmbraState) {
+    if (u.patternIndex === 0) {
+      this.umbraEmitFan(e, u.patternAngle, GC.UMBRA_PATTERN_FAN_COUNT,
+        GC.UMBRA_PATTERN_FAN_SPREAD, GC.UMBRA_PATTERN_BULLET_SPEED, GC.UMBRA_PATTERN_BULLET_DMG);
+    } else {
+      // Three thin, separated lanes leave two visible dodge corridors between them.
+      for (const offset of [-GC.UMBRA_PATTERN_LANE_ANGLE, 0, GC.UMBRA_PATTERN_LANE_ANGLE]) {
+        this.umbraEmitFan(e, u.patternAngle + offset, GC.UMBRA_PATTERN_LANE_COUNT,
+          GC.UMBRA_PATTERN_LANE_SPREAD, GC.UMBRA_PATTERN_BULLET_SPEED, GC.UMBRA_PATTERN_BULLET_DMG);
+      }
+    }
+    this.spawnParticlesAt(e.x, e.y, 'MUZZLE_FLASH');
+    this.audio.playArtilleryFire();
+  }
+
+  /** Shared low-damage fan emitter used by the chassis and alien-form patterns. */
+  private umbraEmitFan(e: Enemy, base: number, count: number, spread: number, speedBase: number, damageBase: number) {
+    const n = Math.max(1, count);
+    const speed = speedBase * this.difficultyMult;
+    const damage = Math.max(1, Math.floor(damageBase * this.difficultyMult));
+    const muzzle = e.radius + 10;
     for (let i = 0; i < n; i++) {
       const frac = n === 1 ? 0 : (i / (n - 1) - 0.5);
       const angle = base + frac * spread;
-      const speed = GC.UMBRA_P1_BULLET_SPEED * this.difficultyMult;
-      const muzzle = e.radius + 10;
       this.bullets.push({
         id: this.nextId(),
         x: e.x + Math.cos(angle) * muzzle,
         y: e.y + Math.sin(angle) * muzzle,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed,
-        radius: 6,
-        damage: Math.floor(GC.UMBRA_P1_BULLET_DMG * this.difficultyMult),
+        radius: 4,
+        damage,
         pierceCount: 0,
         maxPierce: 1,
         alive: true,
@@ -20608,6 +20834,15 @@ export class GameEngine {
         hitWallIds: new Set(),
       });
     }
+  }
+
+  /** UMBRA Phase-1 suppressive pellet fan aimed at the player. */
+  private umbraFireFan(e: Enemy) {
+    const u = e.umbra; if (!u) return;
+    const p = this.player;
+    const base = Math.atan2(p.y - e.y, p.x - e.x);
+    this.umbraEmitFan(e, base, GC.UMBRA_P1_FAN, GC.UMBRA_P1_FAN_SPREAD,
+      GC.UMBRA_P1_BULLET_SPEED, GC.UMBRA_P1_BULLET_DMG);
     this.spawnParticlesAt(e.x + Math.cos(base) * e.radius, e.y + Math.sin(base) * e.radius, 'MUZZLE_FLASH');
     this.audio.playArtilleryFire();
   }
@@ -20624,8 +20859,8 @@ export class GameEngine {
       y: head.y + Math.sin(angle) * muzzle,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
-      radius: 5,
-      damage: Math.floor(GC.UMBRA_P1_BULLET_DMG * 0.7 * this.difficultyMult),
+        radius: 4,
+        damage: Math.max(1, Math.floor(GC.UMBRA_P1_BULLET_DMG * 0.7 * this.difficultyMult)),
       pierceCount: 0,
       maxPierce: 1,
       alive: true,
@@ -20639,22 +20874,25 @@ export class GameEngine {
     this.audio.playArtilleryFire();
   }
 
-  /** UMBRA BULLET_HELL — radial burst: N bullets in a 360° ring, offset by spinPhase. */
+  /** UMBRA BULLET_HELL — slow radial ring with a player-facing gap to dodge through. */
   private umbraRadialBurst(e: Enemy) {
     const u = e.umbra; if (!u) return;
     const n = GC.UMBRA_BH_BULLETS_PER_BURST;
     const speed = GC.UMBRA_BH_BULLET_SPEED * this.difficultyMult;
-    const dmg = Math.floor(GC.UMBRA_BH_BULLET_DMG * this.difficultyMult);
+    const dmg = Math.max(1, Math.floor(GC.UMBRA_BH_BULLET_DMG * this.difficultyMult));
     const muzzle = e.radius + 10;
+    const gapAngle = Math.atan2(this.player.y - e.y, this.player.x - e.x);
     for (let i = 0; i < n; i++) {
       const angle = u.spinPhase + (i / n) * Math.PI * 2;
+      const angleDelta = Math.atan2(Math.sin(angle - gapAngle), Math.cos(angle - gapAngle));
+      if (Math.abs(angleDelta) < GC.UMBRA_BH_GAP_HALF_ANGLE) continue;
       this.bullets.push({
         id: this.nextId(),
         x: e.x + Math.cos(angle) * muzzle,
         y: e.y + Math.sin(angle) * muzzle,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed,
-        radius: 5,
+        radius: 4,
         damage: dmg,
         pierceCount: 0,
         maxPierce: 1,
@@ -20676,29 +20914,36 @@ export class GameEngine {
     if (t.shieldFlash > 0) t.shieldFlash = Math.max(0, t.shieldFlash - dt);
     if (t.repairPulse > 0) t.repairPulse = Math.max(0, t.repairPulse - dt);
 
+    const liveCount = this.triadEnemyIds.filter(id => this.enemies.find(member => member.id === id)?.alive).length;
+    t.aggroStacks = Math.min(2, Math.max(0, 3 - liveCount));
+    const targetGlow = t.aggroStacks === 2 ? GC.TRIAD_LAST_STAND_GLOW
+      : t.aggroStacks === 1 ? GC.TRIAD_AGGRO_GLOW : 0;
+    t.aggroGlow += (targetGlow - t.aggroGlow) * Math.min(1, dt * 3);
+
     const p = this.player;
     const dx = p.x - e.x, dy = p.y - e.y;
     const dist = Math.hypot(dx, dy) || 1;
     const toAng = Math.atan2(dy, dx);
+    if (t.orbitAngle === null) t.orbitAngle = Math.atan2(e.y - p.y, e.x - p.x);
+    const nextOrbit = t.orbitAngle + GC.TRIAD_ORBIT_SPEED * dt;
+    t.orbitAngle = ((nextOrbit % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
 
     if (t.role === TriadRole.VANGUARD) {
       // Relentless slow advance toward the player, but the shield facing (e.angle)
       // turns SLOWLY so a fast-strafing player can flank the unshielded rear.
       e.angle = this.turnAngleToward(e.angle, toAng, GC.TRIAD_VANGUARD_TURN * dt);
-      const spd = GC.TRIAD_VANGUARD_SPEED;
-      if (dist > e.radius + p.radius) {
-        e.x += (dx / dist) * spd * dt;
-        e.y += (dy / dist) * spd * dt;
-      }
-      e.vx = (dx / dist) * spd; e.vy = (dy / dist) * spd;
+      const move = this.triadSlotMoveVector(e, t, GC.TRIAD_VANGUARD_ORBIT_DIST);
+      const spd = GC.TRIAD_VANGUARD_SPEED * this.triadSpeedMultiplier(t);
+      e.x += move.x * spd * dt; e.y += move.y * spd * dt;
+      e.vx = move.x * spd; e.vy = move.y * spd;
     } else if (t.role === TriadRole.STALKER) {
-      this.updateTriadStalker(e, dt, t, dx, dy, dist, toAng);
+      this.updateTriadStalker(e, dt, t, dist, toAng);
     } else if (t.role === TriadRole.WEAVER) {
-      this.updateTriadWeaver(e, dt, t, dx, dy, dist, toAng);
+      this.updateTriadWeaver(e, dt, t, toAng);
     }
   }
 
-  private updateTriadStalker(e: Enemy, dt: number, t: TriadState, dx: number, dy: number, dist: number, toAng: number) {
+  private updateTriadStalker(e: Enemy, dt: number, t: TriadState, dist: number, toAng: number) {
     e.angle = toAng;
 
     // --- Cloak cycle (paused while dashing/recovering so the punish window reads clearly). ---
@@ -20716,16 +20961,17 @@ export class GameEngine {
     if (t.dashRecovery > 0) {
       e.vx = 0; e.vy = 0;
       t.dashRecovery -= dt;
-      if (t.dashRecovery <= 0) t.dashCd = GC.TRIAD_STALKER_DASH_CD;
+      if (t.dashRecovery <= 0) t.dashCd = GC.TRIAD_STALKER_DASH_CD / this.triadAttackRateMultiplier(t);
       return;
     }
     if (t.dashActive > 0) {
       t.dashActive -= dt;
-      const step = GC.TRIAD_STALKER_DASH_SPEED * dt;
+      const dashSpeed = GC.TRIAD_STALKER_DASH_SPEED * this.triadSpeedMultiplier(t);
+      const step = dashSpeed * dt;
       e.x += t.dashDirX * step;
       e.y += t.dashDirY * step;
-      e.vx = t.dashDirX * GC.TRIAD_STALKER_DASH_SPEED;
-      e.vy = t.dashDirY * GC.TRIAD_STALKER_DASH_SPEED;
+      e.vx = t.dashDirX * dashSpeed;
+      e.vy = t.dashDirY * dashSpeed;
       this.spawnParticlesAt(e.x, e.y, 'INFILTRATOR_DASH_TRAIL');
       // Big single-hit dash strike.
       const pdx = this.player.x - e.x, pdy = this.player.y - e.y;
@@ -20750,26 +20996,19 @@ export class GameEngine {
     }
 
     // --- Idle: circle-strafe at a medium range, then commit a dash when ready. ---
-    const desired = 240;
-    const strafe = toAng + Math.PI / 2 * (e.flankDir || 1);
-    let mvx = 0, mvy = 0;
-    if (dist > desired + 40) { mvx += dx / dist; mvy += dy / dist; }
-    else if (dist < desired - 40) { mvx -= dx / dist; mvy -= dy / dist; }
-    mvx += Math.cos(strafe) * 0.8; mvy += Math.sin(strafe) * 0.8;
-    const ml = Math.hypot(mvx, mvy) || 1;
-    const spd = GC.TRIAD_STALKER_SPEED;
-    e.x += (mvx / ml) * spd * dt;
-    e.y += (mvy / ml) * spd * dt;
-    e.vx = (mvx / ml) * spd; e.vy = (mvy / ml) * spd;
+    const move = this.triadSlotMoveVector(e, t, 240);
+    const spd = GC.TRIAD_STALKER_SPEED * this.triadSpeedMultiplier(t);
+    e.x += move.x * spd * dt; e.y += move.y * spd * dt;
+    e.vx = move.x * spd; e.vy = move.y * spd;
 
-    t.dashCd -= dt;
+    t.dashCd -= dt * this.triadAttackRateMultiplier(t);
     if (t.dashCd <= 0 && dist < 560) {
       t.dashTelegraph = GC.TRIAD_STALKER_DASH_TELEGRAPH;
       this.audio.playInfiltratorDashTelegraph();
     }
   }
 
-  private updateTriadWeaver(e: Enemy, dt: number, t: TriadState, dx: number, dy: number, dist: number, toAng: number) {
+  private updateTriadWeaver(e: Enemy, dt: number, t: TriadState, toAng: number) {
     e.angle = toAng;
 
     // Spin the orbit drones.
@@ -20778,21 +21017,12 @@ export class GameEngine {
       d.bob += dt * 3;
     }
 
-    // Kite: keep the preferred standoff distance from the player.
+    // Hold the Weaver's role-specific standoff sector and avoid clustering.
     const kite = GC.TRIAD_WEAVER_KITE_DIST;
-    let mvx = 0, mvy = 0;
-    if (dist < kite - 30) { mvx -= dx / dist; mvy -= dy / dist; }
-    else if (dist > kite + 60) { mvx += dx / dist; mvy += dy / dist; }
-    // gentle lateral drift so it isn't a sitting duck
-    mvx += Math.cos(toAng + Math.PI / 2) * 0.4 * (e.flankDir || 1);
-    mvy += Math.sin(toAng + Math.PI / 2) * 0.4 * (e.flankDir || 1);
-    const ml = Math.hypot(mvx, mvy);
-    if (ml > 0.001) {
-      const spd = GC.TRIAD_WEAVER_SPEED;
-      e.x += (mvx / ml) * spd * dt;
-      e.y += (mvy / ml) * spd * dt;
-      e.vx = (mvx / ml) * spd; e.vy = (mvy / ml) * spd;
-    } else { e.vx = 0; e.vy = 0; }
+    const move = this.triadSlotMoveVector(e, t, kite);
+    const spd = GC.TRIAD_WEAVER_SPEED * this.triadSpeedMultiplier(t);
+    e.x += move.x * spd * dt; e.y += move.y * spd * dt;
+    e.vx = move.x * spd; e.vy = move.y * spd;
 
     // Repair pulse: heal every living squad member (self included) in range.
     t.repairCd -= dt;
@@ -20979,7 +21209,9 @@ export class GameEngine {
    *  through the slow-mo blur. Clutter is edible too — scrap counts as a meal. */
   private markLastSupperPrey() {
     for (const e of this.enemies) e.lastSupperPrey = false;
-    const live = this.enemies.filter(e => e.alive && !e.isBoss && e.type !== EnemyType.UMBRA_HEAD);
+    const live = this.enemies.filter(e => e.alive
+      && (this.onslaughtMode ? !e.isBoss : !this.isBossEnemy(e))
+      && e.type !== EnemyType.UMBRA_HEAD);
     live.sort((a, b) => {
       const da = (a.x - this.player.x) ** 2 + (a.y - this.player.y) ** 2;
       const db = (b.x - this.player.x) ** 2 + (b.y - this.player.y) ** 2;
@@ -21727,7 +21959,7 @@ export class GameEngine {
       const edy = p.y - e.y;
       if (Math.sqrt(edx * edx + edy * edy) > reach + e.radius) continue;
 
-      if (e.isBoss) {
+      if (this.onslaughtMode ? e.isBoss : this.isBossEnemy(e)) {
         // A boss is not food. You tear a chunk out of it and buy a breath, nothing more.
         if (e.hitFlashTimer > 0.05) continue;   // one graze per pass
         const chunk = Math.max(1, Math.floor(e.maxHp * GC.LAST_SUPPER_BOSS_GRAZE_FRAC));
@@ -21743,6 +21975,7 @@ export class GameEngine {
 
       const chaff = e.type === EnemyType.FODDER || e.type === EnemyType.STINGER;
       e.alive = false;
+      this.maybeAwardKeyFragment(e);
       this.creditWaveKill(e.id);
       this.enemiesKilled++;
       this.bumpRigStat('totalKills');
@@ -22898,6 +23131,10 @@ export class GameEngine {
           exposed: false,
           droneCd: GC.BASTION_P2_DRONE_INTERVAL * 0.6,
           oilCd: 0,
+          airAuraCooldown: 2.2,
+          airAuraTelegraph: 0,
+          airAuraActive: 0,
+          airAuraHitPlayer: false,
           coreGlow: 0,
           bodyAngle: 0,
           roarFlash: 0,
@@ -22933,6 +23170,12 @@ export class GameEngine {
         umbra: {
           phase: UmbraPhase.DASH_DUEL,
           revealTimer: 0,
+          teleportCooldown: GC.UMBRA_TELEPORT_FIRST_DELAY,
+          teleportTelegraph: 0,
+          teleportFlash: 0,
+          teleportTargetX: x,
+          teleportTargetY: y,
+          teleportCount: 0,
           fireCd: 1.6,                 // brief grace before the first fan
           bodyAngle: 0,
           seamGlow: 0.15,
@@ -22949,6 +23192,10 @@ export class GameEngine {
           waveTimer: 0,
           burstTimer: 0,
           spinPhase: 0,
+          patternTimer: GC.UMBRA_PATTERN_FIRST_DELAY,
+          patternTelegraph: 0,
+          patternIndex: 1,
+          patternAngle: 0,
           completedDamagePhases: 0,
           vulnerable: false,
           chompTimer: 0,
@@ -23844,7 +24091,7 @@ export class GameEngine {
   // SECOND COURSE — award a unique KEY FRAGMENT the first time each of the four
   // major enemies is slain. Four fragments break THE SEAL and unlock the apex
   // (MOLOCH) node on the Deploy Map. Idempotent per fragment; safe to call from
-  // every death path (bite + ranged/AoE credit).
+  // every death path (bite, ordinary projectiles, and ranged/AoE credit).
   private maybeAwardKeyFragment(e: Enemy) {
     const frag = e.type as string; // EnemyType values are string-identical to the ids
     if (!(KEY_FRAGMENT_ORDER as readonly string[]).includes(frag)) return;
@@ -24839,8 +25086,6 @@ export class GameEngine {
     this.latchCooldown = 0;
     this.audio.stopLatchSnarl(); // Build 3 — kill any active snarl loop
     this.duelClashPunch = 0;
-    this.camCrowdZoom = 1.0;
-    this.camNearbyEnemies = 0;
     this.deflectLockoutTimer = 0;
     this.deflectFlashTimer = 0;
     this.renderer.setZoom(GC.CAM_DEFAULT_ZOOM);
@@ -25076,28 +25321,10 @@ export class GameEngine {
       r.setCamera(this.camX, this.camY);
     }
 
-    // ===== Phase 35 — Dynamic Camera: state-based responsive zoom =====
-    // The baseline is CAM_DEFAULT_ZOOM (closer personal perspective).
-    // Crowd engagement pulls OUT below baseline; cinematic events push IN above it.
+    // ===== Fixed Camera: NEAR framing, with cinematic push-ins only =====
+    // Combat density never pulls the camera back or widens the field of view.
 
-    // 1. Count nearby enemies for crowd-engagement zoom-out
-    const p35 = this.player;
-    const crowdRadSq = GC.CAM_CROWD_RADIUS * GC.CAM_CROWD_RADIUS;
-    let nearbyCount = 0;
-    for (const e of this.enemies) {
-      if (!e.alive) continue;
-      const dx = e.x - p35.x, dy = e.y - p35.y;
-      if (dx * dx + dy * dy < crowdRadSq) nearbyCount++;
-    }
-    this.camNearbyEnemies = nearbyCount;
-
-    // 2. Crowd zoom: lerp toward CAM_CROWD_ZOOM when crowd detected, else ease back to 1.0
-    const crowdTarget = nearbyCount >= GC.CAM_CROWD_THRESHOLD ? GC.CAM_CROWD_ZOOM : 1.0;
-    const crowdLerp = nearbyCount >= GC.CAM_CROWD_THRESHOLD ? GC.CAM_CROWD_LERP_IN : GC.CAM_CROWD_LERP_OUT;
-    this.camCrowdZoom += (crowdTarget - this.camCrowdZoom) * Math.min(1, this.realDt * crowdLerp);
-    if (Math.abs(this.camCrowdZoom - crowdTarget) < 0.003) this.camCrowdZoom = crowdTarget;
-
-    // 3. Cinematic zoom overlays (chomp, wave-clear, last-enemy, dash-kill, duel-clash)
+    // Cinematic zoom overlays (chomp, wave-clear, last-enemy, dash-kill, duel-clash)
     if (!this.chompActive) {
       this.chompZoom += (1.0 - this.chompZoom) * Math.min(1, this.realDt * GC.CHOMP_ZOOM_LERP_OUT);
       if (Math.abs(this.chompZoom - 1) < 0.005) this.chompZoom = 1;
@@ -25145,22 +25372,14 @@ export class GameEngine {
       if (this.duelClashPunch < 0.002) this.duelClashPunch = 0;
     }
 
-    // 4. Composite zoom: baseline × crowd × max(cinematic overlays)
+    // Composite zoom: fixed baseline × strongest cinematic push-in.
     // Cinematic events are RELATIVE (e.g. chompZoom 1.32 means 1.32x), so we
-    // take the strongest cinematic and multiply by the baseline + crowd modulation.
+    // take the strongest cinematic and multiply it by the fixed baseline.
     const cinematicZoom = Math.max(this.chompZoom, this.waveClearZoom, this.lastEnemyZoom, 1 + this.dashKillPunch, 1 + this.duelClashPunch, 1 + this.bitePunch);
-    const hasCinematic = cinematicZoom > 1.01;
-    // When a cinematic event is active, it overrides crowd zoom (we don't zoom out during a chomp).
-    // Otherwise, the baseline is modulated by crowd engagement.
-    let compositeZoom = hasCinematic
-      ? GC.CAM_DEFAULT_ZOOM * cinematicZoom
-      : GC.CAM_DEFAULT_ZOOM * this.camCrowdZoom;
-    // JACKAL HUNTER VISION (Q) — pan the camera out to survey a huge sweep of the map.
-    if (this.jackalHuntActive) compositeZoom *= GC.JACKAL_HUNT_ZOOM;
-    // Mobile/tablet — camera is sized by world-unit field of view (ZOOM button cycles WIDE/MAX/NEAR),
-    // so a phone sees at least as much arena as desktop. Cinematic/crowd/hunt factors stay relative.
+    let compositeZoom = GC.CAM_DEFAULT_ZOOM * cinematicZoom;
+    // Mobile/tablet — fixed NEAR field of view, fit to the screen's aspect ratio.
     if (this.deviceInfo.deviceClass !== 'desktop') {
-      compositeZoom = mobileFovZoom(this.canvas.width, this.canvas.height, this.input.mobileZoomSpan())
+      compositeZoom = mobileFovZoom(this.canvas.width, this.canvas.height, MOBILE_NEAR_FOV_SPAN)
         * (compositeZoom / GC.CAM_DEFAULT_ZOOM);
     }
     r.setZoom(compositeZoom);
@@ -25660,9 +25879,7 @@ export class GameEngine {
     }
 
     // Damage numbers
-    if (!GameEngine.HUD_MINIMAL) for (const dn of this.damageNumbers) {
-      if (r.isOnScreen(dn.x, dn.y, 40)) r.drawDamageNumber(dn); // PERF SWEEP: viewport cull
-    }
+    // Floating damage/heal numbers are hidden; damage calculations remain active.
 
     // PHASE 22 — Composite selective bloom before overlays (particles + muzzle flashes + glow walls)
     r.compositeGlow();
@@ -25715,22 +25932,7 @@ export class GameEngine {
       r.drawSlowmoOverlay(this.timeScale);
     }
 
-    // KILLSTREAK — live meter while a streak is running, plus the tier callout.
-    if (this.gameState === GameState.PLAYING && !GameEngine.HUD_MINIMAL) {
-      const tierIdx = Math.max(0, this.streakTierIndex);
-      r.drawStreakMeter(
-        this.streakCount,
-        this.streakTimer,
-        GameEngine.STREAK_WINDOW,
-        GameEngine.STREAK_TIERS[tierIdx].color
-      );
-    }
-    if (this.announceTimer > 0 && !GameEngine.HUD_MINIMAL) {
-      r.drawKillstreakCallout(
-        this.announceText, this.announceSub, this.announceColor,
-        this.announceTimer, this.announceDuration
-      );
-    }
+    // Streak/score summary UI is hidden; gameplay streak state is unchanged.
 
     // PHASE 19A — Last-enemy overlay (subtle gold tension)
     if (this.lastEnemyActive) {
@@ -26047,19 +26249,17 @@ export class GameEngine {
 
     // Game Over overlay
     if (this.gameState === GameState.GAME_OVER) {
-      r.drawGameOver({
-        score: this.player?.score ?? 0,
-        maxChain: this.player?.maxChainReached ?? 0,
-        totalDevours: this.player?.totalDevours ?? 0,
-        timeSurvived: this.gameTime,
-        enemiesKilled: this.enemiesKilled,
-        wavesCleared: this.wavesCleared,
-        bestStreak: this.streakBestThisRun,
-      }, this.sigilLevelUps, this.lastStarAward, this.lastWarbondAward, this.lastBossMeterAward, this.runBoons, this.lastSkillPointAward, this._gameOverVictory, this._gameOverBossVictory, Math.max(0, performance.now() / 1000 - this._gameOverEnterTime));
-      // SLICE G — end-of-run tally (replaces the retired salvage pre-purchase).
-      if (this.skirmishMode && this._skirmTally) {
-        r.drawSkirmishTally(this._skirmTally, SKIRMISH_TIERS.MAX_TIER, Math.max(0, performance.now() / 1000 - this._gameOverEnterTime), Math.max(0.5, SKIRMISH_TIERS.RESULTS_INPUT_DELAY));
-      }
+      const actionHint = this.skirmishMode
+        ? 'R — RETRY · CLICK / ENTER — MENU'
+        : (this.deployMissionActive || this.bossMissionActive)
+          ? (this._gameOverVictory ? 'CLICK / ENTER — NEXT LEVEL' : 'CLICK / ENTER — LEVEL SELECT')
+          : 'CLICK / ENTER — MENU';
+      r.drawGameOver(
+        this._gameOverVictory,
+        this._gameOverBossVictory,
+        actionHint,
+        Math.max(0, performance.now() / 1000 - this._gameOverEnterTime),
+      );
     }
 
     // THE RITE — zero-text violet collapse over everything.
@@ -26079,7 +26279,7 @@ export class GameEngine {
     // Drawn last so the sticks/buttons sit on top of the HUD.
     const lungeMode = this.gameState === GameState.THRONE_RECLAIMED;
     if (this.input.usingTouch && this.deviceInfo.deviceClass !== 'desktop' && (this.gameState === GameState.PLAYING || lungeMode)) {
-      r.drawMobileControls(this.input.moveStick, this.input.aimStick, this.input.pressedButtons, this.input.mobileZoomLabel(), {
+      r.drawMobileControls(this.input.moveStick, this.input.aimStick, this.input.pressedButtons, {
         lungeMode,
         lunges: this.lastSupperLunges,
         dashRatio: lungeMode ? 0 : dashRatio,

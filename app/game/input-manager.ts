@@ -14,9 +14,7 @@
 // =====================================================
 
 import { InputState, DEFAULT_KEY_BINDINGS } from './types';
-import { computeMobileLayout, nearestButton, hitRect, MobileLayout, MOBILE_ZOOM_LEVELS, getMobilePrefs, TAP_DASH } from './mobile-layout';
-
-const MOBILE_ZOOM_KEY = 'tet_mzoom_v1';
+import { computeMobileLayout, nearestButton, hitRect, MobileLayout, getMobilePrefs, TAP_DASH } from './mobile-layout';
 
 type TouchRole = 'move' | 'aim' | 'button' | 'menu';
 interface ActiveTouch {
@@ -55,35 +53,6 @@ export class InputManager {
   aimStick: StickVisual = { active: false, ox: 0, oy: 0, nx: 0, ny: 0 };
   // Which action buttons are currently held (for renderer highlight).
   pressedButtons: Set<string> = new Set();
-  /** Touch-only camera zoom step (index into MOBILE_ZOOM_LEVELS), persisted per device. */
-  mobileZoomIdx: number = 0;
-  private mobileZoomLoaded = false;
-
-  private loadMobileZoom() {
-    if (this.mobileZoomLoaded) return;
-    this.mobileZoomLoaded = true;
-    try {
-      const v = parseInt(window.localStorage.getItem(MOBILE_ZOOM_KEY) ?? '', 10);
-      if (v >= 0 && v < MOBILE_ZOOM_LEVELS.length) this.mobileZoomIdx = v;
-    } catch { /* storage blocked — keep default */ }
-  }
-
-  /** World-unit field of view for non-desktop play (see MOBILE_ZOOM_LEVELS). */
-  mobileZoomSpan(): number {
-    this.loadMobileZoom();
-    return MOBILE_ZOOM_LEVELS[this.mobileZoomIdx].span;
-  }
-
-  mobileZoomLabel(): string {
-    this.loadMobileZoom();
-    return MOBILE_ZOOM_LEVELS[this.mobileZoomIdx].label;
-  }
-
-  private cycleMobileZoom() {
-    this.loadMobileZoom();
-    this.mobileZoomIdx = (this.mobileZoomIdx + 1) % MOBILE_ZOOM_LEVELS.length;
-    try { window.localStorage.setItem(MOBILE_ZOOM_KEY, String(this.mobileZoomIdx)); } catch { /* ignore */ }
-  }
 
   /** Physical→virtual key remap (built by applyBindings). */
   private remapKeys: Map<string, string> = new Map();
@@ -270,7 +239,6 @@ export class InputManager {
         let role: TouchRole = 'move';
         let buttonKey: string | undefined;
         if (hitRect(L.pause, p.x, p.y)) { role = 'button'; buttonKey = 'pause'; }
-        else if (hitRect(L.zoom, p.x, p.y)) { role = 'button'; buttonKey = 'zoom'; this.cycleMobileZoom(); }
         else {
           const btn = nearestButton(L, p.x, p.y);
           if (btn) { role = 'button'; buttonKey = btn.key; }

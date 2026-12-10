@@ -173,7 +173,7 @@ export class WaveManager {
         difficultyMult: 1.2,
         bonusScore: 600,
       },
-      // Wave 5: Crossfire — artillery + wraith combined pressure
+      // Wave 5: Crossfire — artillery + wraith combined pressure; VORTEX drops the STORM key.
       {
         number: 5,
         name: 'CROSSFIRE',
@@ -204,7 +204,7 @@ export class WaveManager {
         difficultyMult: 1.5,
         bonusScore: 1000,
       },
-      // Wave 7: Full roster — everything hunts you
+      // Wave 7: Full roster — everything hunts you; IGNI drops the EMBER key.
       {
         number: 7,
         name: 'THE HUNT',
@@ -220,7 +220,7 @@ export class WaveManager {
         difficultyMult: 1.7,
         bonusScore: 1200,
       },
-      // Wave 8: Gauntlet — relentless multi-elite pressure
+      // Wave 8: Gauntlet — relentless multi-elite pressure; FIRESTARTER drops the PYRE key.
       {
         number: 8,
         name: 'THE GAUNTLET',
@@ -237,7 +237,7 @@ export class WaveManager {
         difficultyMult: 1.9,
         bonusScore: 1500,
       },
-      // Wave 9: No Mercy — overwhelming force + apex predator
+      // Wave 9: No Mercy — overwhelming force + apex predator; ARES drops the WAR key.
       {
         number: 9,
         name: 'NO MERCY',

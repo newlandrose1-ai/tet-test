@@ -4215,6 +4215,17 @@ export class Renderer {
       // ── VANGUARD: frontal shield bruiser. Heavy bar plough + glowing shield arc. ──
       case EnemyType.VANGUARD: {
         const tri = enemy.triad;
+        if (tri && tri.aggroGlow > 0.01) {
+          const pulse = 0.85 + 0.15 * Math.sin(t * 6 + seed);
+          const glow = tri.aggroGlow * pulse;
+          c.save();
+          c.strokeStyle = `rgba(255,85,64,${0.10 + glow * 0.18})`;
+          c.lineWidth = Math.max(2, R * 0.06);
+          c.shadowColor = `rgba(255,65,50,${0.35 + glow * 0.5})`;
+          c.shadowBlur = 6 + glow * 10;
+          c.beginPath(); c.arc(0, 0, R * 1.2, 0, Math.PI * 2); c.stroke();
+          c.restore();
+        }
         // Reinforced hull plating
         c.fillStyle = 'rgba(90,110,130,0.55)';
         c.strokeStyle = 'rgba(150,180,210,0.6)';
@@ -4250,6 +4261,17 @@ export class Renderer {
       // ── STALKER: cloak + dash ambusher. Blade prow + phase shimmer / dash streak. ──
       case EnemyType.STALKER: {
         const tri = enemy.triad;
+        if (tri && tri.aggroGlow > 0.01) {
+          const pulse = 0.85 + 0.15 * Math.sin(t * 6 + seed);
+          const glow = tri.aggroGlow * pulse;
+          c.save();
+          c.strokeStyle = `rgba(255,85,64,${0.10 + glow * 0.18})`;
+          c.lineWidth = Math.max(2, R * 0.06);
+          c.shadowColor = `rgba(255,65,50,${0.35 + glow * 0.5})`;
+          c.shadowBlur = 6 + glow * 10;
+          c.beginPath(); c.arc(0, 0, R * 1.2, 0, Math.PI * 2); c.stroke();
+          c.restore();
+        }
         // Swept blade prow
         c.fillStyle = 'rgba(40,60,55,0.8)';
         c.strokeStyle = 'rgba(80,255,200,0.7)';
@@ -4294,6 +4316,17 @@ export class Renderer {
       // ── WEAVER: orbit-drone support. Dish spine + 3 drones + repair pulse ring. ──
       case EnemyType.WEAVER: {
         const tri = enemy.triad;
+        if (tri && tri.aggroGlow > 0.01) {
+          const pulse = 0.85 + 0.15 * Math.sin(t * 6 + seed);
+          const glow = tri.aggroGlow * pulse;
+          c.save();
+          c.strokeStyle = `rgba(255,85,64,${0.10 + glow * 0.18})`;
+          c.lineWidth = Math.max(2, R * 0.06);
+          c.shadowColor = `rgba(255,65,50,${0.35 + glow * 0.5})`;
+          c.shadowBlur = 6 + glow * 10;
+          c.beginPath(); c.arc(0, 0, R * 1.2, 0, Math.PI * 2); c.stroke();
+          c.restore();
+        }
         // Support dish spine
         c.strokeStyle = 'rgba(255,180,80,0.7)';
         c.lineWidth = Math.max(1.5, R * 0.08);
@@ -4754,6 +4787,10 @@ export class Renderer {
     }
     // SWEEP O18 — hoist hp ratio (used in threshold check + HP bar)
     const eHpRatio = enemy.maxHp > 0 ? enemy.hp / enemy.maxHp : 0;
+    if ((enemy.isBoss || enemy.type === EnemyType.JENNIFER)
+        && eHpRatio <= GAME_CONSTANTS.BOSS_EXECUTION_HP_FRAC) {
+      this.drawBossExecutionAura(sx, sy, enemy.radius);
+    }
 
     // THE BASTION — stronghold boss has its own bespoke fortress renderer
     if (enemy.type === EnemyType.BASTION) { this.drawBastion(enemy); return; }
@@ -6075,47 +6112,8 @@ export class Renderer {
   // DAMAGE NUMBERS
   // ========================
 
-  drawDamageNumber(dn: DamageNumber) {
-    const c = this.ctx;
-    const [sx, sy] = this.worldToScreen(dn.x, dn.y);
-    const lifeRatio = dn.life / dn.maxLife;
-    const rise = (1 - lifeRatio) * GAME_CONSTANTS.DAMAGE_NUMBER_RISE_SPEED;
-    const scaleBoost = dn.scale ?? 1;
-    // SWEEP C1 — spawn "pop": numbers burst ~35% larger in the first 12% of life, then settle.
-    const age = 1 - lifeRatio;
-    const pop = age < 0.12 ? 1 + (1 - age / 0.12) * 0.35 : 1;
-
-    c.globalAlpha = lifeRatio;
-    c.textAlign = 'center';
-
-    const baseSize = dn.isCrit ? 18 : (dn.isHeal ? 16 : 14);
-    const size = baseSize * scaleBoost * pop;
-    // PERF SWEEP — font assignment is one of the most expensive canvas state writes (it
-    // re-parses the CSS font string). Damage numbers are drawn back-to-back with no
-    // save/restore between them, so skip the write when the string is unchanged.
-    const fontStr = `bold ${Math.round(size)}px ${UI_THEME.fontFamily}`;
-    if (fontStr !== this._dnLastFont) {
-      this._dnLastFont = fontStr;
-      c.font = fontStr;
-    }
-
-    if (dn.isCrit) {
-      c.shadowColor = dn.color;
-      c.shadowBlur = 8;
-    }
-
-    const text = dn.isHeal ? `+${dn.value}` : `${dn.value}`;
-    const tx = sx + (dn.isCrit ? Math.sin(this.time * 20) * 2 : 0);
-    const ty = sy - rise;
-    // SWEEP C2 — dark outline so damage/heal numbers stay legible over bright gore & fire particles.
-    c.lineWidth = 3;
-    c.strokeStyle = 'rgba(0, 0, 0, 0.85)';
-    c.lineJoin = 'round';
-    c.strokeText(text, tx, ty);
-    c.fillStyle = dn.color;
-    c.fillText(text, tx, ty);
-    c.shadowBlur = 0;
-    c.globalAlpha = 1;
+  drawDamageNumber(_dn: DamageNumber) {
+    // Floating damage/heal numbers are intentionally not displayed.
   }
 
   // ========================
@@ -6132,18 +6130,25 @@ export class Renderer {
     c.font = `bold 11px ${UI_THEME.fontFamily}`;
     c.lineJoin = 'round';
 
-    for (let i = 0; i < notifications.length; i++) {
-      const n = notifications[i];
+    let shown = 0;
+    for (const n of notifications) {
+      if (/\b(?:NEW BEST|BEST:?|HIGH SCORE|RUN #\d|STREAK BROKEN)\b/i.test(n.text)) continue;
+      let displayText = n.text
+        .replace(/\s*[·|—–-]?\s*(?:FEED THE SCORE|SCORE)\b/ig, '')
+        .replace(/\s*\+\s*[\d,]+(?:\s*(?:PTS?|POINTS?|SCORE|XP|BONUS))?\s*$/i, '')
+        .trim();
+      if (!displayText) continue;
       const lifeRatio = n.life / n.maxLife;
       c.globalAlpha = lifeRatio * 0.8;
       const tx = startX;
-      const ty = startY + i * 18;
+      const ty = startY + shown * 18;
+      shown++;
       // Dark outline
       c.lineWidth = 2.5;
       c.strokeStyle = 'rgba(0,0,0,0.7)';
-      c.strokeText(n.text, tx, ty);
+      c.strokeText(displayText, tx, ty);
       c.fillStyle = n.color;
-      c.fillText(n.text, tx, ty);
+      c.fillText(displayText, tx, ty);
     }
     c.globalAlpha = 1;
   }
@@ -6561,7 +6566,7 @@ export class Renderer {
   }
 
   drawMobileControls(
-    moveStick: StickVisual, aimStick: StickVisual, pressed: Set<string>, zoomLabel: string = 'WIDE',
+    moveStick: StickVisual, aimStick: StickVisual, pressed: Set<string>,
     opts: { lungeMode?: boolean; lunges?: number; dashRatio?: number } = {},
   ) {
     const lungeMode = !!opts.lungeMode;
@@ -6690,19 +6695,6 @@ export class Renderer {
     c.fillStyle = '#CFF7E2';
     c.fillRect(bcx - gap - barW, bcy - barH / 2, barW, barH);
     c.fillRect(bcx + gap, bcy - barH / 2, barW, barH);
-
-    // Zoom toggle (left of pause) — cycles camera distance on touch
-    const zr = L.zoom;
-    c.globalAlpha = 0.5;
-    c.fillStyle = 'rgba(10,14,12,0.6)';
-    c.fillRect(zr.x, zr.y, zr.w, zr.h);
-    c.globalAlpha = 0.8;
-    c.strokeStyle = '#39ff8a';
-    c.strokeRect(zr.x, zr.y, zr.w, zr.h);
-    c.fillStyle = '#CFF7E2';
-    c.font = `600 ${Math.max(12, zr.h * 0.42)}px 'Teko', 'Rajdhani', sans-serif`;
-    c.fillText(`ZOOM · ${zoomLabel}`, zr.x + zr.w / 2, zr.y + zr.h / 2 + 1);
-    c.globalAlpha = 1;
 
     c.restore();
   }
@@ -7650,18 +7642,7 @@ export class Renderer {
     if (skirmishZone) {
       c.fillText(`SKIRMISH — ${skirmishZone.name}`, hpBarX, infoY);
       infoY += line;
-      // Threat
-      if (skirmishThreat) {
-        const threatNames = ['QUIET','RISING','HEATED','HOSTILE','VIOLENT','INFERNAL','CATACLYSM'];
-        const threatColors = ['#6B8E6B','#C9B89A','#FF8C42','#E63946','#FF2200','#FF0044','#FF00FF'];
-        const lvl = skirmishThreat.level;
-        const tColor = threatColors[Math.min(lvl, threatColors.length - 1)];
-        const tName = threatNames[Math.min(lvl, threatNames.length - 1)];
-        c.font = `bold ${fpx(10)}px ${FF}`;
-        c.fillStyle = tColor;
-        c.fillText(`THREAT: ${tName}`, hpBarX, infoY);
-        infoY += line;
-      }
+      // Threat tier is intentionally hidden.
       // Council tracker
       if (skirmishCouncils && skirmishCouncils.total > 0) {
         c.font = `bold ${fpx(10)}px ${FF}`;
@@ -7669,10 +7650,7 @@ export class Renderer {
         if (skirmishCouncils.active > 0) {
           c.fillStyle = '#FF4500';
           c.fillText('COUNCIL ENGAGED', hpBarX, infoY);
-        } else if (remaining > 0) {
-          c.fillStyle = 'rgba(255,255,255,0.45)';
-          c.fillText(`COUNCILS: ${skirmishCouncils.cleared}/${skirmishCouncils.total}`, hpBarX, infoY);
-        } else {
+        } else if (remaining <= 0) {
           c.fillStyle = '#FFD700';
           c.fillText('ALL COUNCILS SHATTERED', hpBarX, infoY);
         }
@@ -7689,21 +7667,7 @@ export class Renderer {
     } else {
       c.fillText(`WAVE ${waveNumber}  ${waveName}`, hpBarX, infoY);
       infoY += line;
-      // Threat escalation tier — grows with wave count so the player FEELS the ramp.
-      const escalationTiers = [
-        { label: 'GREEN',      color: '#6B8E6B' },
-        { label: 'CONTESTED',  color: '#C9B89A' },
-        { label: 'HOT ZONE',   color: '#FF8C42' },
-        { label: 'KILLBOX',    color: '#E63946' },
-        { label: 'HELL MOUTH', color: '#FF2200' },
-        { label: 'ABYSS',      color: '#FF00FF' },
-      ];
-      const tierIdx = Math.min(Math.floor((waveNumber - 1) / 2), escalationTiers.length - 1);
-      const tier = escalationTiers[tierIdx];
-      c.font = `bold ${fpx(10)}px ${FF}`;
-      c.fillStyle = tier.color;
-      c.fillText(`ESCALATION: ${tier.label}`, hpBarX, infoY);
-      infoY += line;
+      // Threat escalation readout is intentionally hidden.
     }
 
     // === STATUS PILLS — simple text, no boxes ===
@@ -7720,15 +7684,6 @@ export class Renderer {
       c.fillText(`ARMOR ${player.aggArmorTimer.toFixed(1)}s`, hpBarX, infoY);
       infoY += line;
     }
-
-    // === SCORE (top-right) ===
-    c.font = `bold ${fpx(22)}px ${FF}`;
-    c.fillStyle = '#FFFFFF';
-    c.textAlign = 'right';
-    c.fillText(`${player.score}`, cw - 20, fpx(30));
-    c.font = `${fpx(10)}px ${FF}`;
-    c.fillStyle = 'rgba(255,255,255,0.4)';
-    c.fillText('SCORE', cw - 20, fpx(44));
 
     // === TIME (top-center) ===
     c.font = `${fpx(12)}px ${FF}`;
@@ -7784,19 +7739,6 @@ export class Renderer {
       }
     }
 
-    // === CHAIN (top-center below time) ===
-    if (player.chainCount > 0) {
-      c.textAlign = 'center';
-      c.font = `bold ${fpx(24)}px ${FF}`;
-      c.fillStyle = t.chainColor;
-      c.fillText(`CHAIN ×${player.chainCount}`, cw / 2, fpx(58));
-      const ratio = Math.max(0, player.chainTimer / GAME_CONSTANTS.DEVOUR_CHAIN_WINDOW);
-      c.fillStyle = 'rgba(0,0,0,0.3)';
-      c.fillRect(cw / 2 - fpx(40), fpx(64), fpx(80), 3);
-      c.fillStyle = ratio > 0.5 ? '#FFFFFF' : ratio > 0.25 ? '#FBBF24' : '#EF4444';
-      c.fillRect(cw / 2 - fpx(40), fpx(64), fpx(80) * ratio, 3);
-    }
-
     // === BLOODLUST ===
     if (player.bloodlustActive) {
       c.textAlign = 'center';
@@ -7810,40 +7752,6 @@ export class Renderer {
       c.fillRect(cw / 2 - fpx(40), fpx(91), fpx(80), 3);
       c.fillStyle = '#FF0000';
       c.fillRect(cw / 2 - fpx(40), fpx(91), fpx(80) * blRatio, 3);
-    }
-
-    // === Phase 37 — CHAIN MOMENTUM BAR (bottom-center) ===
-    if (player.chainMultiplier > 1.01) {
-      const barW = fpx(160), barH = fpx(6);
-      const barX = cw / 2 - barW / 2, barY = ch - fpx(40);
-      const fillRatio = Math.min(1, (player.chainMultiplier - 1) / (GAME_CONSTANTS.CHAIN_MULT_CAP - 1));
-      c.fillStyle = 'rgba(0,0,0,0.5)';
-      c.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
-      let barColor = '#FFAA00';
-      let stateLabel = '';
-      if (player.pinballCharged) { barColor = '#FF2200'; stateLabel = '◆ STRIKE READY [SPACE]'; }
-      else if (player.isPinballStrike) { barColor = '#FF0000'; stateLabel = '◆ PINBALL STRIKE'; }
-      else if (player.isRampage) { barColor = '#FF6600'; stateLabel = '▲ RAMPAGE'; }
-      else if (player.chainMultiplier >= GAME_CONSTANTS.RAMPAGE_CHAIN_GATE * 0.8) { barColor = '#FF8800'; stateLabel = 'BUILDING'; }
-      c.fillStyle = barColor;
-      c.fillRect(barX, barY, barW * fillRatio, barH);
-      c.fillStyle = 'rgba(255,255,255,0.4)';
-      const rampageFrac = (GAME_CONSTANTS.RAMPAGE_CHAIN_GATE - 1) / (GAME_CONSTANTS.CHAIN_MULT_CAP - 1);
-      const meteorFrac = (GAME_CONSTANTS.METEOR_CHAIN_GATE - 1) / (GAME_CONSTANTS.CHAIN_MULT_CAP - 1);
-      c.fillRect(barX + barW * rampageFrac, barY, 1, barH);
-      c.fillRect(barX + barW * meteorFrac, barY, 1, barH);
-      if (stateLabel) {
-        c.textAlign = 'center';
-        c.font = `bold ${fpx(11)}px ${FF}`;
-        c.fillStyle = barColor;
-        c.globalAlpha = 0.7 + Math.sin(this.time * 6) * 0.3;
-        c.fillText(stateLabel, cw / 2, barY - fpx(4));
-        c.globalAlpha = 1;
-      }
-      c.textAlign = 'center';
-      c.font = `bold ${fpx(9)}px ${FF}`;
-      c.fillStyle = 'rgba(255,255,255,0.6)';
-      c.fillText(`x${player.chainMultiplier.toFixed(2)}`, cw / 2, barY + barH + fpx(10));
     }
 
     // === DRIFT / BULWARK gadget state (bottom-right) ===
@@ -7962,6 +7870,43 @@ export class Renderer {
   // =====================================================
   // THE BASTION — stronghold boss renderer (octagonal fortress)
   // =====================================================
+  private drawBossExecutionAura(sx: number, sy: number, radius: number) {
+    const c = this.ctx;
+    const pulse = 0.62 + 0.38 * (0.5 + 0.5 * Math.sin(this.time * 8));
+    const auraR = radius * 1.72;
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    const glow = c.createRadialGradient(sx, sy, radius * 0.55, sx, sy, auraR);
+    glow.addColorStop(0, `rgba(255,24,52,${0.08 * pulse})`);
+    glow.addColorStop(0.68, `rgba(255,24,52,${0.20 * pulse})`);
+    glow.addColorStop(1, 'rgba(255,24,52,0)');
+    c.fillStyle = glow;
+    c.beginPath();
+    c.arc(sx, sy, auraR, 0, Math.PI * 2);
+    c.fill();
+
+    c.strokeStyle = `rgba(255,45,66,${0.72 + 0.25 * pulse})`;
+    c.lineWidth = 3;
+    c.shadowColor = '#FF183C';
+    c.shadowBlur = 20 + 10 * pulse;
+    c.setLineDash([10, 5]);
+    c.beginPath();
+    c.arc(sx, sy, radius + 9 + 3 * pulse, 0, Math.PI * 2);
+    c.stroke();
+    c.setLineDash([]);
+
+    c.shadowBlur = 0;
+    c.font = 'bold 11px monospace';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.lineWidth = 3;
+    c.strokeStyle = 'rgba(70,0,10,0.95)';
+    c.strokeText('EXECUTABLE', sx, sy - radius - 21);
+    c.fillStyle = `rgba(255,235,238,${0.82 + 0.18 * pulse})`;
+    c.fillText('EXECUTABLE', sx, sy - radius - 21);
+    c.restore();
+  }
+
   drawBastion(e: Enemy) {
     const c = this.ctx;
     const b = e.bastion;
@@ -7986,6 +7931,61 @@ export class Renderer {
     c.ellipse(0, R * 0.28, R * 1.06, R * 0.62, 0, 0, Math.PI * 2);
     c.fill();
     c.restore();
+
+    // Air-aura windup: pressure rings expand from the hull with a cold-white edge.
+    if (b.airAuraTelegraph > 0) {
+      const progress = 1 - Math.max(0, Math.min(1,
+        b.airAuraTelegraph / GAME_CONSTANTS.BASTION_AIR_AURA_TELEGRAPH));
+      const pulse = 0.55 + 0.45 * Math.sin(t * 25);
+      const ringR = R + 12 + progress * (GAME_CONSTANTS.BASTION_AIR_AURA_RADIUS - R - 12);
+      c.save();
+      c.globalCompositeOperation = 'lighter';
+      c.globalAlpha = 0.35 + 0.55 * pulse;
+      c.strokeStyle = '#d8fbff';
+      c.shadowColor = '#8cecff';
+      c.shadowBlur = 16;
+      c.lineWidth = 2.5 + progress * 1.5;
+      c.beginPath();
+      c.arc(0, 0, ringR, 0, Math.PI * 2);
+      c.stroke();
+      c.shadowBlur = 0;
+      c.globalAlpha *= 0.75;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + t * 0.8;
+        c.beginPath();
+        c.moveTo(Math.cos(a) * R * 0.82, Math.sin(a) * R * 0.82);
+        c.lineTo(Math.cos(a) * ringR, Math.sin(a) * ringR);
+        c.stroke();
+      }
+      c.restore();
+    }
+
+    // Active pressure field: a brief icy shock ring that sweeps around the fortress.
+    if (b.airAuraActive > 0) {
+      const life = Math.max(0, Math.min(1,
+        b.airAuraActive / GAME_CONSTANTS.BASTION_AIR_AURA_DURATION));
+      const pulse = 0.65 + 0.35 * Math.sin(t * 30);
+      const auraR = GAME_CONSTANTS.BASTION_AIR_AURA_RADIUS;
+      c.save();
+      c.globalCompositeOperation = 'lighter';
+      c.globalAlpha = 0.45 + 0.45 * life;
+      const field = c.createRadialGradient(0, 0, R * 0.82, 0, 0, auraR);
+      field.addColorStop(0, 'rgba(210,250,255,0)');
+      field.addColorStop(0.78, `rgba(145,230,255,${0.13 * pulse})`);
+      field.addColorStop(1, 'rgba(145,230,255,0)');
+      c.fillStyle = field;
+      c.beginPath();
+      c.arc(0, 0, auraR, 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = `rgba(225,252,255,${0.58 + pulse * 0.35})`;
+      c.lineWidth = 3;
+      c.shadowColor = '#8cecff';
+      c.shadowBlur = 18;
+      c.beginPath();
+      c.arc(0, 0, auraR - 3 * (1 - life), 0, Math.PI * 2);
+      c.stroke();
+      c.restore();
+    }
 
     // Ram telegraph — a growing directional arrow/beam while winding up
     if (b.ramWindup > 0) {
@@ -8336,6 +8336,7 @@ export class Renderer {
     const c = this.ctx;
     const u = e.umbra;
     if (!u) return;
+    this.drawUmbraTells(e);
 
     // Phase-conditional rendering: alien form in later phases.
     if (u.phase === 'CHASSIS_REVEAL') { this.drawUmbraReveal(e); return; }
@@ -8498,6 +8499,65 @@ export class Renderer {
     }
 
     c.restore(); // end translate
+  }
+
+  /** Shared ground/aim tells are drawn before the chassis or alien body. */
+  private drawUmbraTells(e: Enemy) {
+    const u = e.umbra;
+    if (!u) return;
+    const c = this.ctx;
+    c.save();
+
+    if (u.teleportTelegraph > 0) {
+      const [tx, ty] = this.worldToScreen(u.teleportTargetX, u.teleportTargetY);
+      const pulse = 0.65 + 0.35 * Math.sin(this.time * 18);
+      c.globalAlpha = Math.min(1, u.teleportTelegraph * 2) * pulse;
+      c.strokeStyle = '#FF62E8';
+      c.lineWidth = 3;
+      c.setLineDash([9, 6]);
+      c.beginPath();
+      c.arc(tx, ty, Math.max(32, e.radius * 0.72), 0, Math.PI * 2);
+      c.stroke();
+      c.setLineDash([]);
+      c.beginPath();
+      c.moveTo(tx - 13, ty); c.lineTo(tx + 13, ty);
+      c.moveTo(tx, ty - 13); c.lineTo(tx, ty + 13);
+      c.stroke();
+    }
+
+    if (u.teleportFlash > 0) {
+      const [sx, sy] = this.worldToScreen(e.x, e.y);
+      const progress = 1 - u.teleportFlash / 0.42;
+      c.globalAlpha = Math.max(0, u.teleportFlash / 0.42);
+      c.strokeStyle = '#FF62E8';
+      c.lineWidth = 3;
+      c.beginPath();
+      c.arc(sx, sy, e.radius * 0.55 + progress * 55, 0, Math.PI * 2);
+      c.stroke();
+    }
+
+    if (u.patternTelegraph > 0) {
+      const alpha = Math.min(1, u.patternTelegraph * 2);
+      const offsets = u.patternIndex === 0
+        ? [-GAME_CONSTANTS.UMBRA_PATTERN_FAN_SPREAD / 2, 0, GAME_CONSTANTS.UMBRA_PATTERN_FAN_SPREAD / 2]
+        : [-GAME_CONSTANTS.UMBRA_PATTERN_LANE_ANGLE, 0, GAME_CONSTANTS.UMBRA_PATTERN_LANE_ANGLE];
+      c.globalAlpha = alpha * 0.85;
+      c.strokeStyle = '#FF795F';
+      c.lineWidth = 2;
+      c.setLineDash([12, 8]);
+      for (const offset of offsets) {
+        const angle = u.patternAngle + offset;
+        const [sx, sy] = this.worldToScreen(e.x, e.y);
+        const [ex, ey] = this.worldToScreen(e.x + Math.cos(angle) * 1200, e.y + Math.sin(angle) * 1200);
+        c.beginPath();
+        c.moveTo(sx, sy);
+        c.lineTo(ex, ey);
+        c.stroke();
+      }
+      c.setLineDash([]);
+    }
+
+    c.restore();
   }
 
   // ===================== UMBRA CHASSIS REVEAL — explode flash =====================
@@ -10403,7 +10463,7 @@ export class Renderer {
       kicker: `WAVE ${wave.number}`,
       big: 'CLEARED',
       title: '',
-      sub: `+${bonusScore} BONUS`,
+      sub: '', // Score bonus hidden; preserve the wave-clear cue.
       accent: '#FFC21A',
       chips: [],
       compact: true,
@@ -11187,105 +11247,6 @@ export class Renderer {
 
   /** SLICE G — end-of-run tally on GAME_OVER (menu UI). Waves, tier ladder,
    *  kills/devours, Veteran XP by source, tier unlock and lifetime XP. */
-  drawSkirmishTally(
-    t: {
-      waves: number; tierStart: number; tierReached: number; kills: number; devours: number;
-      xpKills: number; xpWaves: number; xpTiers: number; xpBeasts: number; beasts: number; newBest: boolean; xpTotal: number;
-      unlockedTier: number | null; lifetimeXp: number; balanceXp: number;
-      runTime?: number; runs?: number; careerKills?: number; bestStreak?: number;
-    } | null,
-    maxTier: number, elapsed: number, inputDelay: number = 0.8,
-  ) {
-    if (!t) return;
-    const c = this.ctx;
-    const w = this.canvas.width;
-    const h = this.canvas.height;
-    const a = Math.max(0, Math.min(1, (elapsed - 0.4) / 0.6));
-    if (a <= 0) return;
-    const pw = Math.min(520, w - 40);
-    const ph = 338;
-    const px = (w - pw) / 2;
-    const py = Math.min(h - ph - 20, h * 0.56);
-
-    c.save();
-    c.globalAlpha = a;
-    this.roundRect(c, px, py, pw, ph, 12);
-    c.fillStyle = 'rgba(14,10,10,0.9)';
-    c.fill();
-    c.strokeStyle = 'rgba(255,59,59,0.45)';
-    c.lineWidth = 1.5;
-    c.stroke();
-
-    c.textAlign = 'center';
-    c.textBaseline = 'alphabetic';
-    c.font = `bold 13px ${UI_THEME.fontFamily}`;
-    c.fillStyle = 'rgba(255,255,255,0.55)';
-    c.fillText('RUN TALLY', w / 2, py + 26);
-
-    // Tier ladder pips.
-    const pipW = Math.min(36, (pw - 60) / maxTier);
-    const lx = w / 2 - (pipW * maxTier) / 2;
-    for (let i = 1; i <= maxTier; i++) {
-      const x = lx + (i - 1) * pipW;
-      const reached = i <= t.tierReached;
-      const fresh = i > t.tierStart && reached;
-      c.fillStyle = fresh ? '#FF3B3B' : reached ? 'rgba(255,183,3,0.85)' : 'rgba(255,255,255,0.12)';
-      c.fillRect(x + 2, py + 38, pipW - 4, 10);
-      // Every 5th tier gets a tick + label so a 25-pip ladder stays readable.
-      if (i % 5 === 0) {
-        c.fillStyle = 'rgba(255,255,255,0.35)';
-        c.fillRect(x + pipW / 2 - 0.5, py + 50, 1, 4);
-        c.font = `600 9px ${UI_THEME.fontFamily}`;
-        c.fillText(`T${i}`, x + pipW / 2, py + 63);
-      }
-    }
-    c.font = `bold 18px ${UI_THEME.fontFamily}`;
-    c.fillStyle = '#FFB703';
-    c.fillText(`WORLD TIER ${t.tierReached}  ·  ${t.waves} WAVE${t.waves === 1 ? '' : 'S'} SURVIVED`, w / 2, py + 84);
-    if (t.newBest) {
-      const pulse = 0.75 + 0.25 * Math.sin(elapsed * 6);
-      c.font = `800 11px ${UI_THEME.fontFamily}`;
-      c.fillStyle = `rgba(255,215,0,${pulse})`;
-      c.fillText('★ NEW BEST RUN ★', w / 2, py + 100);
-    }
-
-    const secs = Math.max(0, Math.floor(t.runTime ?? 0));
-    const runClock = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
-    const rows: [string, string][] = [
-      ['RUN TIME / BEST STREAK', `${runClock}  /  ${t.bestStreak ?? 0}`],
-      ['KILLS / DEVOURS / BEASTS', `${t.kills}  /  ${t.devours}  /  ${t.beasts}`],
-      ['XP — KILLS', `+${t.xpKills}`],
-      ['XP — WAVES CLEARED', `+${t.xpWaves}`],
-      ['XP — TIER MILESTONES', `+${t.xpTiers}`],
-      ['XP — BEASTS SLAIN', `+${t.xpBeasts}`],
-      ['CAREER — RUNS / KILLS', `${t.runs ?? 0}  /  ${t.careerKills ?? 0}`],
-    ];
-    c.font = `600 13px ${UI_THEME.fontFamily}`;
-    rows.forEach(([k, v], i) => {
-      const y = py + 120 + i * 22;
-      c.textAlign = 'left';
-      c.fillStyle = 'rgba(255,255,255,0.6)';
-      c.fillText(k, px + 36, y);
-      c.textAlign = 'right';
-      c.fillStyle = 'rgba(255,255,255,0.9)';
-      c.fillText(v, px + pw - 36, y);
-    });
-
-    c.textAlign = 'center';
-    c.font = `bold 20px ${UI_THEME.fontFamily}`;
-    c.fillStyle = '#39ff8a';
-    c.fillText(`+${t.xpTotal} VETERAN XP BANKED`, w / 2, py + 282);
-    c.font = `600 12px ${UI_THEME.fontFamily}`;
-    c.fillStyle = t.unlockedTier ? '#FF3B3B' : 'rgba(255,255,255,0.5)';
-    if (t.unlockedTier) c.fillText(`T${t.unlockedTier} UNLOCKED`, w / 2, py + 304);
-    // Controls hint — only once input is live, so it never lies.
-    const ready = elapsed > inputDelay;
-    c.font = `700 11px ${UI_THEME.fontFamily}`;
-    c.fillStyle = ready ? `rgba(255,255,255,${0.55 + 0.25 * Math.sin(elapsed * 4)})` : 'rgba(255,255,255,0.2)';
-    c.fillText(ready ? 'R — RUN IT BACK   ·   CLICK / ENTER — CONTINUE' : '…', w / 2, py + 326);
-    c.restore();
-    c.textAlign = 'left';
-  }
 
   // MISSION BLOCKOUT — Duel anchors. Subtle authored floor scars that mark where
   // Infiltrator duels are baited. Never UI clutter: low alpha, reads as ground geometry.
@@ -14655,27 +14616,6 @@ export class Renderer {
         c.fillText(rig.classTag, box.x + pad, box.y + 46);
         (c as any).letterSpacing = '0px';
 
-        // Mini stat pips (H/S/F/U) along the bottom — only when the box has room
-        if (box.h > 70) {
-          const st: number[] = [rig.stats.hull, rig.stats.speed, rig.stats.firepower, rig.stats.utility];
-          const labels = ['H', 'S', 'F', 'U'];
-          const py = box.y + box.h - 12;
-          const cellW = (box.w - pad * 2) / 4;
-          for (let g = 0; g < 4; g++) {
-            const gx = box.x + pad + g * cellW;
-            c.font = `700 8px ${F.displayFont}`;
-            c.fillStyle = 'rgba(255,255,255,0.45)';
-            c.fillText(labels[g], gx, py - 6);
-            const segN = 5, segGap = 2;
-            const trackW = cellW - 8;
-            const sw = (trackW - segGap * (segN - 1)) / segN;
-            for (let s = 0; s < segN; s++) {
-              c.fillStyle = s < st[g] ? rig.accent : 'rgba(255,255,255,0.12)';
-              c.fillRect(gx + s * (sw + segGap), py, sw, 4);
-            }
-          }
-        }
-
         // Equipped check mark
         if (selected) {
           c.textAlign = 'right';
@@ -14753,31 +14693,7 @@ export class Renderer {
       c.fillText(badge, dp.x + dpad + 10, dy);
       (c as any).letterSpacing = '0px';
     }
-    // Stat bars
-    dy += 30;
-    const bars: Array<[string, number]> = [
-      ['HULL', drig.stats.hull],
-      ['SPEED', drig.stats.speed],
-      ['FIREPOWER', drig.stats.firepower],
-      ['UTILITY', drig.stats.utility],
-    ];
-    const segsN = 5;
-    const labelW = 96;
-    const barTrackW = Math.min(340, dp.w - dpad * 2 - labelW);
-    const segGap2 = 4;
-    const segW2 = (barTrackW - segGap2 * (segsN - 1)) / segsN;
-    const barH = 12;
-    for (const [label, rating] of bars) {
-      c.font = `700 11px ${F.displayFont}`;
-      c.fillStyle = 'rgba(255,255,255,0.6)';
-      c.fillText(label, dp.x + dpad, dy);
-      const trackX = dp.x + dpad + labelW;
-      for (let s = 0; s < segsN; s++) {
-        c.fillStyle = s < rating ? dac : 'rgba(255,255,255,0.12)';
-        c.fillRect(trackX + s * (segW2 + segGap2), dy - barH + 2, segW2, barH);
-      }
-      dy += 20;
-    }
+    // Chassis stat bars are intentionally hidden.
     // Specializes in
     dy += 12;
     c.font = `800 11px ${F.displayFont}`;
@@ -15198,33 +15114,7 @@ export class Renderer {
 
     // --- Detail column (stats + special + blurb) ---
     let ry = twoCol ? y + 40 : ly;
-    // Stat bars
-    const bars: Array<[string, number]> = [
-      ['HULL', rig.stats.hull],
-      ['SPEED', rig.stats.speed],
-      ['FIRE', rig.stats.firepower],
-      ['UTIL', rig.stats.utility],
-    ];
-    const segsN = 5;
-    const labelW = 44;
-    const barTrackW = colW - pad - labelW;
-    const segGap = 3;
-    const segW = (barTrackW - segGap * (segsN - 1)) / segsN;
-    const barH = 9;
-    for (const [label, rating] of bars) {
-      c.font = `700 10px ${F.displayFont}`;
-      c.fillStyle = 'rgba(255,255,255,0.55)';
-      c.textAlign = 'left';
-      c.fillText(label, colX + (twoCol ? 0 : pad), ry);
-      const trackX = colX + (twoCol ? 0 : pad) + labelW;
-      for (let s = 0; s < segsN; s++) {
-        const sx = trackX + s * (segW + segGap);
-        c.fillStyle = s < rating ? accent : 'rgba(255,255,255,0.12)';
-        c.fillRect(sx, ry - barH + 1, segW, barH);
-      }
-      ry += 16;
-    }
-    ry += 6;
+    // Chassis stat bars are intentionally hidden.
 
     // Special power line
     const special = this.rigSpecialLine(id);
@@ -15315,8 +15205,8 @@ export class Renderer {
     const tabW = Math.min(560, w * 0.9);
     const tabX = w / 2 - tabW / 2;
     const tabDefs = [
-      { on: !apex, x: tabX, label: `★ ${points} SKILL PT${points === 1 ? '' : 'S'}`, col: AMBER, has: points > 0 },
-      { on: apex, x: tabX + tabW / 2 + 4, label: `◆ ${vxp} VETERAN XP`, col: GOLD, has: vxp >= apexSpecCost(1) },
+      { on: !apex, x: tabX, label: 'SKILLS', col: AMBER, has: points > 0 },
+      { on: apex, x: tabX + tabW / 2 + 4, label: 'APEX SPEC', col: GOLD, has: vxp >= apexSpecCost(1) },
     ];
     const tbw = tabW / 2 - 4, by = 106, bh = 34;
     for (const t of tabDefs) {
@@ -15395,31 +15285,9 @@ export class Renderer {
       c.fillStyle = 'rgba(255,255,255,0.5)';
       c.fillText(d.desc, x + 86, ry + rowH / 2 + 14);
 
-      // Rank pips (right-of-centre, before the [+] button)
-      const pipR = d.maxRank > 6 ? 5 : 7;
-      const pipGap = d.maxRank > 6 ? 4 : 7;
-      const pipTotalW = d.maxRank * (pipR * 2) + (d.maxRank - 1) * pipGap;
+      // Rank/progress numbers are hidden; keep the upgrade button in its original position.
       const btnSize = Math.min(58, rowH * 0.62);
       const plusX = x + colW - btnSize - 22;
-      const pipStartX = plusX - 24 - pipTotalW;
-      const pipCy = ry + rowH / 2;
-      for (let p = 0; p < d.maxRank; p++) {
-        const pcx = pipStartX + p * (pipR * 2 + pipGap) + pipR;
-        // The freshly-filled pip on a rank-up pops bigger with a glow.
-        const popPip = fe > 0 && p === rank - 1;
-        c.beginPath(); c.arc(pcx, pipCy, pipR + (popPip ? fe * 4 : 0), 0, Math.PI * 2);
-        if (p < rank) {
-          if (popPip) { c.save(); c.shadowColor = d.accent; c.shadowBlur = 14 * fe; c.fillStyle = d.accent; c.fill(); c.restore(); }
-          else { c.fillStyle = d.accent; c.fill(); }
-        }
-        else { c.fillStyle = 'rgba(255,255,255,0.10)'; c.fill(); c.strokeStyle = 'rgba(255,255,255,0.2)'; c.lineWidth = 1; c.stroke(); }
-      }
-      // Rank label above pips
-      c.textAlign = 'center';
-      c.font = `700 10px ${F.displayFont}`;
-      c.fillStyle = 'rgba(255,255,255,0.4)';
-      c.fillText(apex && !maxed ? `RANK ${rank}/${d.maxRank} · ${nextCost} XP` : `RANK ${rank}/${d.maxRank}`, pipStartX + pipTotalW / 2, pipCy - 16);
-
       // [+] invest button
       const btnY = ry + rowH / 2 - btnSize / 2;
       const affordable = !maxed && (apex ? vxp >= nextCost : points > 0);
@@ -15436,9 +15304,9 @@ export class Renderer {
       c.textAlign = 'center';
       c.textBaseline = 'middle';
       if (maxed) {
-        c.font = `800 12px ${F.displayFont}`;
+        c.font = `800 20px ${F.displayFont}`;
         c.fillStyle = GREEN;
-        c.fillText('MAX', plusX + btnSize / 2, btnY + btnSize / 2 + 1);
+        c.fillText('✓', plusX + btnSize / 2, btnY + btnSize / 2 + 1);
       } else {
         c.font = `800 30px ${F.displayFont}`;
         c.fillStyle = affordable ? '#0a0f0a' : 'rgba(255,255,255,0.25)';
@@ -15446,15 +15314,6 @@ export class Renderer {
       }
       c.textBaseline = 'alphabetic';
     }
-
-    // Lifetime footer
-    c.textAlign = 'center';
-    c.font = `600 12px ${F.displayFont}`;
-    c.fillStyle = 'rgba(255,255,255,0.35)';
-    c.fillText(apex
-      ? `LIFETIME VETERAN XP: ${lifetime}  ·  EARN MORE BY SURVIVING SKIRMISH WAVES & TIERS`
-      : `LIFETIME EARNED: ${lifetime}  ·  EARN MORE BY CLEARING WAVES & BOSSES`, w / 2, h - 46);
-    c.textAlign = 'left';
 
     // Back button (top-left, mirrors skillsLayout.back)
     this.drawBackButton(hoverIndex === -99);
@@ -15521,8 +15380,6 @@ export class Renderer {
       (c as any).letterSpacing = '4px';
       c.fillText('COMMAND DECK', tcx, L.titleY + 26);
       (c as any).letterSpacing = '0px';
-      // SEAL — key-fragment progress, centered under the subtitle
-      this.drawSealReadout(tcx, L.titleY + 46, _profile, { align: 'center', scale: 0.85 });
       c.textAlign = 'left';
     } else {
       c.textAlign = 'left';
@@ -15560,20 +15417,10 @@ export class Renderer {
       c.fillStyle = 'rgba(57,255,138,0.35)';
       c.font = `italic 600 ${Math.max(11, w * 0.0105)}px ${F.displayFont}`;
       c.fillText("IT'S A TANK EAT TANK WORLD.", w - titleX, L.titleY);
-      // SEAL — key-fragment progress, under the motto on the right
-      this.drawSealReadout(w - titleX, L.titleY + 22, _profile, { align: 'right', scale: 0.9 });
       c.textAlign = 'left';
     }
 
-    // ============ PLAYER PROFILE PANEL ============
-    const profile = _profile;
-    const px = L.panel.x, py = L.panel.y, pw = L.panel.w, ph = L.panel.h;
-
-    if (portrait) {
-      this.drawMenuProfilePortrait(px, py, pw, ph, profile);
-    } else {
-      this.drawMenuProfileLandscape(px, py, pw, ph, profile);
-    }
+    // Lifetime stats, high-score, and loadout summary are intentionally hidden.
 
     // ============ ENGRAVED SEAM (splits LAUNCH pair from OPERATIONS) ============
     // A single incised metal seam above the ops group: a dark groove line with a
@@ -16159,40 +16006,8 @@ export class Renderer {
       c.font = `600 ${Math.max(11, w * 0.0098)}px ${F.displayFont}`;
       c.fillText(subMsg, w / 2, 88);
 
-      // Warbonds balance + Boss Meter (top-right readout)
-      if (profile) {
-        const rX = w - pad;
-        c.textAlign = 'right';
-        c.fillStyle = AMBER;
-        c.font = `800 ${Math.max(18, w * 0.017)}px ${F.displayFont}`;
-        const bmMax = 100;
-        const bmVal = Math.max(0, Math.min(bmMax, profile.bossMeter ?? 0));
-        const bw = Math.min(240, w * 0.22);
-        const bh = 10;
-        const bx = rX - bw;
-        const by = 74;
-        if (profile.bossUnlocked) {
-          c.textAlign = 'right';
-          c.fillStyle = BOSS_RED;
-          c.font = `800 ${Math.max(11, w * 0.0098)}px ${F.displayFont}`;
-          c.fillText(profile.bossDefeated ? '☠ INTERCEPTOR PRIME — DOWN' : '☠ INTERCEPTOR PRIME — SIGNAL LIVE', rX, by + 9);
-        } else {
-          c.fillStyle = 'rgba(255,51,85,0.15)';
-          c.fillRect(bx, by, bw, bh);
-          c.fillStyle = BOSS_RED;
-          c.fillRect(bx, by, bw * (bmVal / bmMax), bh);
-          c.strokeStyle = 'rgba(255,51,85,0.5)';
-          c.lineWidth = 1;
-          c.strokeRect(bx, by, bw, bh);
-          c.textAlign = 'right';
-          c.fillStyle = 'rgba(255,51,85,0.85)';
-          c.font = `700 ${Math.max(9, w * 0.0072)}px ${F.displayFont}`;
-          c.fillText(`BOSS METER ${Math.floor(bmVal)}%`, bx - 8, by + 9);
-        }
-        // SEAL — key-fragment progress, right-aligned beneath the boss meter
-        this.drawSealReadout(rX, 100, profile, { align: 'right', scale: 1 });
-        c.textAlign = 'left';
-      }
+      // Progression counters and boss-meter readouts are intentionally hidden.
+
     } else {
       // COMPACT header (portrait / narrow) — stacked; clears BACK button + fits width
       const cx = w / 2;
@@ -16211,36 +16026,8 @@ export class Renderer {
       c.fillStyle = 'rgba(255,255,255,0.45)';
       c.font = `600 ${Math.max(9, w * 0.028)}px ${F.displayFont}`;
       c.fillText(subMsg, cx, 114);
-      // Boss Meter — centered row above the grid
-      if (profile) {
-        const bmMax = 100;
-        const bmVal = Math.max(0, Math.min(bmMax, profile.bossMeter ?? 0));
-        if (profile.bossUnlocked) {
-          c.textAlign = 'center';
-          c.fillStyle = BOSS_RED;
-          c.font = `800 ${Math.max(10, w * 0.026)}px ${F.displayFont}`;
-          c.fillText(profile.bossDefeated ? '☠ INTERCEPTOR PRIME — DOWN' : '☠ INTERCEPTOR PRIME — SIGNAL LIVE', cx, 134);
-        } else {
-          const bw = Math.min(240, w * 0.6);
-          const bh = 9;
-          const bx = cx - bw / 2;
-          const by = 128;
-          c.fillStyle = 'rgba(255,51,85,0.15)';
-          c.fillRect(bx, by, bw, bh);
-          c.fillStyle = BOSS_RED;
-          c.fillRect(bx, by, bw * (bmVal / bmMax), bh);
-          c.strokeStyle = 'rgba(255,51,85,0.5)';
-          c.lineWidth = 1;
-          c.strokeRect(bx, by, bw, bh);
-          c.textAlign = 'center';
-          c.fillStyle = 'rgba(255,51,85,0.85)';
-          c.font = `700 ${Math.max(8, w * 0.02)}px ${F.displayFont}`;
-          c.fillText(`BOSS METER ${Math.floor(bmVal)}%`, cx, by - 4);
-        }
-        // SEAL — key-fragment progress, centered just above the scan grid
-        this.drawSealReadout(cx, gridTop - vmT - 9, profile, { align: 'center', scale: 0.82 });
-        c.textAlign = 'left';
-      }
+      // Progression counters and boss-meter readouts are intentionally hidden.
+
     }
     c.restore();
 
@@ -17724,248 +17511,38 @@ export class Renderer {
     c.fillText('[P] or [ESC] to resume  ·  Power comes from risk. Survival comes from aggression.', w / 2, lay?.hintY ?? by + bh + 34);
   }
 
-  drawGameOver(
-    stats: GameStats,
-    sigilLevelUps?: { name: string; icon: string; color: string; newLevel: number; boonLabel: string; boonText: string; milestone?: string }[],
-    starAward?: number,
-    warbondAward?: number,
-    bossMeterAward?: number,
-    runBoons?: RunBoons,
-    skillPointAward?: number,
-    victory?: boolean,
-    bossVictory?: boolean,
-    revealT: number = 999, // JUICE — seconds since the results screen was entered; drives the reveal cascade
-  ) {
+  drawGameOver(victory: boolean, bossVictory: boolean, actionHint: string, revealT: number = 999) {
     const c = this.ctx;
     const w = this.canvas.width;
     const h = this.canvas.height;
-    // O20 — cache UI_THEME locally
-    const t = UI_THEME;
-    // JUICE — staged reveal helpers. easeOutBack gives the title/stamp a punchy
-    // overshoot; revealStep returns a 0..1 progress for an element that starts at
-    // `delay`s and plays over `dur`s. On replays revealT starts at 0 each time.
-    const easeOutCubic = (p: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, p)), 3);
-    const easeOutBack = (p: number) => {
-      const x = Math.min(1, Math.max(0, p));
-      const s = 1.70158;
-      return 1 + (s + 1) * Math.pow(x - 1, 3) + s * Math.pow(x - 1, 2);
-    };
-    const revealStep = (delay: number, dur: number) => easeOutCubic((revealT - delay) / dur);
+    const title = victory ? (bossVictory ? 'BOSS DEFEATED' : 'VICTORY') : 'DEFEAT';
+    const alpha = Math.max(0, Math.min(1, revealT / 0.32));
+    const fit = Math.min(1, w / 460, h / 300);
 
-    // Victory vs Death — two completely different moods.
-    const isVictory = !!victory;
-    const isBoss = !!bossVictory;
-
-    c.fillStyle = isVictory ? 'rgba(0, 6, 2, 0.88)' : 'rgba(0, 0, 0, 0.85)';
+    c.fillStyle = victory ? 'rgba(0, 6, 2, 0.88)' : 'rgba(0, 0, 0, 0.85)';
     c.fillRect(0, 0, w, h);
+    if (fit < 1) {
+      c.save();
+      c.translate(w / 2, h / 2);
+      c.scale(fit, fit);
+      c.translate(-w / 2, -h / 2);
+    }
 
-    // Mobile fit-scale: the game-over ledger is a tall centered stack; shrink it
-    // to fit short/small viewports. Clamped to 1 → desktop/landscape unchanged.
-    const fit = Math.min(1, w / 460, h / 480);
-    if (fit < 1) { c.save(); c.translate(w / 2, h / 2); c.scale(fit, fit); c.translate(-w / 2, -h / 2); }
-
-    // === TITLE === (JUICE — punchy slam-in on entry, anchored at the title baseline)
-    const titleP = easeOutBack(revealT / 0.5);
-    const titleScale = 0.55 + 0.45 * titleP;
-    const titleAlpha = easeOutCubic(revealT / 0.32);
     c.save();
-    c.globalAlpha *= Math.min(1, titleAlpha);
-    c.translate(w / 2, h / 2 - 100);
-    c.scale(titleScale, titleScale);
-    c.translate(-(w / 2), -(h / 2 - 100));
+    c.globalAlpha *= alpha;
     c.textAlign = 'center';
-    c.font = `bold 48px ${t.titleFont}`;
-    if (isVictory) {
-      // Victory: radiant gold title
-      const vTitle = isBoss ? 'BOSS SLAIN' : 'THRONE HELD';
-      const vGlow = isBoss ? '#FF3355' : '#FFD700';
-      c.fillStyle = isBoss ? '#FF3355' : '#FFD700';
-      c.save();
-      c.shadowColor = vGlow;
-      c.shadowBlur = 18 + (0.5 + Math.sin(this.time * 2.5) * 0.5) * 22;
-      c.fillText(vTitle, w / 2, h / 2 - 110);
-      c.restore();
-      // Victory subtitle
-      c.font = `700 14px ${t.fontFamily}`;
-      (c as any).letterSpacing = '3px';
-      c.fillStyle = isBoss ? 'rgba(255,51,85,0.7)' : 'rgba(255,215,0,0.6)';
-      c.fillText(isBoss ? '⚔ THE BEAST FALLS ⚔' : '★ HELL CONQUERED ★', w / 2, h / 2 - 80);
-      (c as any).letterSpacing = '0px';
-    } else {
-      // Death: red dying-ember
-      c.fillStyle = '#DC2626';
-      c.save();
-      c.shadowColor = '#DC2626';
-      c.shadowBlur = 16 + (0.5 + Math.sin(this.time * 2) * 0.5) * 18;
-      c.fillText('THRONE LOST', w / 2, h / 2 - 110);
-      c.restore();
-    }
-    c.restore(); // end title slam-in transform
+    c.font = `bold 48px ${UI_THEME.titleFont}`;
+    c.fillStyle = victory ? '#FFD700' : '#DC2626';
+    c.shadowColor = c.fillStyle;
+    c.shadowBlur = 18;
+    c.fillText(title, w / 2, h / 2 - 24);
+    c.restore();
 
-    // Rank — JUICE: stamps down hard (big → 1 with an overshoot) a beat after the
-    // title lands, with a quick ink-flash glow, like a rank being branded on.
-    const rank = this.calculateRank(stats);
-    const rankP = easeOutBack((revealT - 0.34) / 0.4);
-    const rankAlpha = easeOutCubic((revealT - 0.34) / 0.22);
-    if (rankAlpha > 0) {
-      const rankScale = 2.3 - 1.3 * Math.min(1, rankP);
-      c.save();
-      c.globalAlpha *= Math.min(1, rankAlpha);
-      c.translate(w / 2, h / 2 - 55);
-      c.scale(rankScale, rankScale);
-      c.translate(-(w / 2), -(h / 2 - 55));
-      c.font = `bold 30px ${t.fontFamily}`;
-      c.fillStyle = rank.color;
-      // brief impact glow that fades as the stamp settles
-      c.shadowColor = rank.color;
-      c.shadowBlur = 26 * (1 - Math.min(1, rankP));
-      c.textAlign = 'center';
-      c.fillText(`RANK: ${rank.label}`, w / 2, h / 2 - 55);
-      c.restore();
-    }
-
-    // === PACT EPITAPH + LEDGER — dynamic run title + sealed pact chips ===
-    let statsTopY = h / 2 - 10; // default if no pacts
-    if (runBoons && runBoons.takenPacts.length > 0) {
-      statsTopY = this.drawPactLedger(runBoons, h / 2 - 42);
-    }
-
-    // Stats — JUICE: cascade in one row at a time (slide up + fade) after the rank
-    // stamps. Row 0 (Score) counts up from 0 to its final value as it settles, so
-    // the number spins up like an arcade tally. Each label is a value pair so the
-    // count-up only affects the number, not the caption.
-    c.font = `15px ${t.fontFamily}`;
+    const pulse = 0.7 + Math.sin(this.time * 3) * 0.3;
+    c.font = `bold 18px ${UI_THEME.fontFamily}`;
     c.textAlign = 'center';
-    const statPairs: [string, number, string][] = [
-      ['Score: ', stats.score, ''],
-      ['Waves Cleared: ', stats.wavesCleared, ''],
-      ['Max Chain: ', stats.maxChain, ''],
-      ['Best Streak: ', stats.bestStreak ?? 0, ''],
-      ['Total Devours: ', stats.totalDevours, ''],
-      ['Enemies Killed: ', stats.enemiesKilled, ''],
-      ['Time Survived: ', Math.floor(stats.timeSurvived), 's'],
-    ];
-    const STAT_BASE_DELAY = 0.62;
-    for (let si = 0; si < statPairs.length; si++) {
-      const [caption, value, suffix] = statPairs[si];
-      const lineP = revealStep(STAT_BASE_DELAY + si * 0.075, 0.34);
-      if (lineP <= 0) continue;
-      // Row 0 spins its number up; the rest snap to their final value.
-      const shown = si === 0 ? Math.round(value * lineP) : value;
-      const rowY = statsTopY + si * 26 + (1 - lineP) * 12; // slide up into place
-      c.save();
-      c.globalAlpha *= lineP;
-      c.fillStyle = '#FFFFFF';
-      c.fillText(`${caption}${shown}${suffix}`, w / 2, rowY);
-      c.restore();
-    }
-
-    // === GOLDEN STARS — currency earned this mission ===
-    let rewardBlockBottom = statsTopY + statPairs.length * 26 + 6;
-    if (starAward && starAward > 0) {
-      const iy = rewardBlockBottom;
-      const ipulse = 0.6 + Math.sin(this.time * 4) * 0.4;
-      c.textAlign = 'center';
-      c.font = `800 17px ${t.fontFamily}`;
-      (c as any).letterSpacing = '1px';
-      c.fillStyle = `rgba(245,197,66,${0.78 + ipulse * 0.22})`;
-      c.shadowColor = '#F5C542';
-      c.shadowBlur = 14;
-      c.fillText(`+${starAward} GOLDEN STAR${starAward === 1 ? '' : 'S'}`, w / 2, iy + 14);
-      c.shadowBlur = 0;
-      (c as any).letterSpacing = '0px';
-      rewardBlockBottom = iy + 20;
-    }
-
-    // === WARBONDS + BOSS METER — deploy-map economy payouts ===
-    if (SHOW_LEGACY_ECON && (warbondAward ?? 0) > 0) {
-      const wy = rewardBlockBottom + 8;
-      c.textAlign = 'center';
-      c.font = `800 15px ${t.fontFamily}`;
-      (c as any).letterSpacing = '1px';
-      const wpulse = 0.6 + Math.sin(this.time * 3.5) * 0.4;
-      c.fillStyle = `rgba(255,179,0,${0.72 + wpulse * 0.28})`;
-      c.shadowColor = '#ffb300';
-      c.shadowBlur = 10;
-      c.fillText(`◆ +${warbondAward} WARBONDS`, w / 2, wy + 10);
-      c.shadowBlur = 0;
-      (c as any).letterSpacing = '0px';
-      rewardBlockBottom = wy + 16;
-    }
-    if (bossMeterAward && bossMeterAward > 0) {
-      const my = rewardBlockBottom + 4;
-      c.textAlign = 'center';
-      c.font = `700 12px ${t.fontFamily}`;
-      c.fillStyle = 'rgba(255,51,85,0.85)';
-      c.fillText(`BOSS METER +${bossMeterAward}%`, w / 2, my + 10);
-      rewardBlockBottom = my + 16;
-    }
-
-    // === SKILL POINTS EARNED — persistent-progression payout flourish ===
-    if (SHOW_LEGACY_ECON && (skillPointAward ?? 0) > 0) {
-      const sy = rewardBlockBottom + 6;
-      const spulse = 0.6 + Math.sin(this.time * 4) * 0.4;
-      c.textAlign = 'center';
-      c.font = `800 16px ${t.fontFamily}`;
-      (c as any).letterSpacing = '1px';
-      c.fillStyle = `rgba(255,183,3,${0.78 + spulse * 0.22})`;
-      c.shadowColor = '#FFB703';
-      c.shadowBlur = 12 + spulse * 6;
-      c.fillText(`★ +${skillPointAward} SKILL POINT${skillPointAward === 1 ? '' : 'S'}`, w / 2, sy + 12);
-      c.shadowBlur = 0;
-      (c as any).letterSpacing = '0px';
-      rewardBlockBottom = sy + 18;
-    }
-
-    // === SIGIL LEVEL-UP BANNER — the reward for enduring the penalty ===
-    let ctaY = Math.max(h / 2 + 180, rewardBlockBottom + 30);
-    if (sigilLevelUps && sigilLevelUps.length > 0) {
-      const bannerTop = h / 2 + 132;
-      const lineH = 30;
-      const bannerH = 22 + sigilLevelUps.length * lineH;
-      const bannerW = 420;
-      const bx = w / 2 - bannerW / 2;
-      const pulse = 0.6 + Math.sin(this.time * 4) * 0.4;
-      c.save();
-      c.fillStyle = 'rgba(20,14,28,0.85)';
-      this.roundRect(c, bx, bannerTop, bannerW, bannerH, 8);
-      c.fill();
-      c.strokeStyle = `rgba(192,132,252,${0.4 + pulse * 0.4})`;
-      c.lineWidth = 1.5;
-      this.roundRect(c, bx, bannerTop, bannerW, bannerH, 8);
-      c.stroke();
-
-      c.textAlign = 'center';
-      c.font = `800 11px ${t.fontFamily}`;
-      (c as any).letterSpacing = '3px';
-      c.fillStyle = `rgba(192,132,252,${0.7 + pulse * 0.3})`;
-      c.fillText('✦ SIGIL ASCENDED ✦', w / 2, bannerTop + 16);
-      (c as any).letterSpacing = '0px';
-
-      for (let i = 0; i < sigilLevelUps.length; i++) {
-        const lu = sigilLevelUps[i];
-        const ly = bannerTop + 22 + i * lineH;
-        c.textAlign = 'left';
-        c.font = `700 13px ${t.fontFamily}`;
-        c.fillStyle = lu.color;
-        c.fillText(`${lu.icon} ${lu.name}  →  LV ${lu.newLevel}`, bx + 18, ly + 17);
-        c.textAlign = 'right';
-        c.font = `600 11px ${t.bodyFont}`;
-        c.fillStyle = '#4ADE80';
-        const boonMsg = lu.milestone ? `${lu.boonText}  ·  ★ ${lu.milestone}` : lu.boonText;
-        c.fillText(boonMsg, bx + bannerW - 18, ly + 16);
-      }
-      c.restore();
-      ctaY = bannerTop + bannerH + 30;
-    }
-
-    // U12 — game-over CTA with eased flash
-    const flash = 0.5 + Math.sin(this.time * 3) * 0.5;
-    c.font = `bold 18px ${t.fontFamily}`;
-    (c as any).letterSpacing = `${flash * 2}px`;
-    c.fillStyle = `rgba(255, 255, 255, ${flash})`;
-    c.fillText(victory ? 'CLICK TO CONTINUE' : 'CLICK TO RECLAIM', w / 2, ctaY);
-    (c as any).letterSpacing = '0px';
+    c.fillStyle = `rgba(255,255,255,${pulse})`;
+    c.fillText(actionHint, w / 2, h / 2 + 42);
     if (fit < 1) c.restore();
   }
 
@@ -18427,16 +18004,6 @@ export class Renderer {
       this.drawSpacedText(c, 'WORKSHOP', shell.pad + 2, titleY, tf * 0.1, 'left');
       c.shadowBlur = 0;
       const rf = Math.max(10, w * 0.03);
-      c.font = `700 ${rf}px ${B.monoFont}`;
-      c.textAlign = 'right';
-      let rx = w - shell.pad;
-      const seg = (txt: string, col: string) => {
-        c.fillStyle = col; c.fillText(txt, rx, titleY);
-        rx -= c.measureText(txt).width + Math.max(9, w * 0.028);
-      };
-      seg(`RUNS ${profile.completedRuns}`, B.greenHex);
-      seg(`★ ${profile.goldenStars}`, B.amber);
-      c.textAlign = 'left';
     } else {
       const topFont = Math.max(20, s * 0.034);
       c.font = `700 ${topFont}px ${B.displayFont}`;
@@ -18447,14 +18014,6 @@ export class Renderer {
       c.font = `500 ${Math.max(10, s * 0.013)}px ${B.monoFont}`;
       c.fillStyle = B.textSecondary;
       c.fillText('CHASSIS BUILD WIZARD  //  ← → NAVIGATE STEPS  //  NO BARK. ALL BITE.', shell.pad + 2, titleY + topFont * 0.6);
-      const rox = w - shell.pad;
-      c.textAlign = 'right';
-      c.font = `700 ${Math.max(13, s * 0.018)}px ${B.monoFont}`;
-      c.fillStyle = B.amber;
-      c.fillText(`★ ${profile.goldenStars}`, rox, titleY + Math.max(16, s * 0.024));
-      c.fillStyle = B.greenHex;
-      c.fillText(`RUNS ${profile.completedRuns}`, rox, titleY + Math.max(32, s * 0.048));
-      c.textAlign = 'left';
     }
 
     // ---- Step pills (5-step wizard nav) ----
@@ -18654,39 +18213,7 @@ export class Renderer {
     // ---- Cannon ----
     this.drawBlueprintPanel(c, wl.cannonPanel, 'CANNON BUFF', 'C', B.greenHex, undefined, t);
 
-    // Fixed spec readout — neutral base × the fitted attachment.
-    let sp = 1, dm = 1, rt = 1;
-    switch (ct.attachment as string | null) {
-      case 'RATE': rt *= 1.10; break;
-      case 'VELOCITY': sp *= 1.15; break;
-      case 'DAMAGE': dm *= 1.10; break;
-    }
-    const info = wl.cannonInfo;
-    const rgb = this.hexToRgb(B.greenHex);
-    c.fillStyle = `rgba(${rgb},0.06)`;
-    this.roundRect(c, info.x, info.y, info.w, info.h, 8); c.fill();
-    c.strokeStyle = `rgba(${rgb},0.22)`; c.lineWidth = 1; c.stroke();
-    const padX = Math.max(12, info.w * 0.04);
-    const rowH = info.h / 4.6;
-    c.textAlign = 'left'; c.textBaseline = 'middle';
-    c.font = `700 ${Math.max(10, rowH * 0.42)}px ${B.monoFont}`;
-    c.fillStyle = B.textSecondary;
-    c.fillText('FIXED FIRING PROFILE', info.x + padX, info.y + rowH * 0.7);
-    const stats: [string, number][] = [
-      ['PROJECTILE SPEED', sp],
-      ['IMPACT DAMAGE', dm],
-      ['FIRE RATE', rt],
-    ];
-    c.font = `600 ${Math.max(10, rowH * 0.4)}px ${B.monoFont}`;
-    for (let i = 0; i < stats.length; i++) {
-      const ry = info.y + rowH * (1.7 + i);
-      c.textAlign = 'left'; c.fillStyle = B.textDim;
-      c.fillText(stats[i][0], info.x + padX, ry);
-      const mult = stats[i][1];
-      c.textAlign = 'right';
-      c.fillStyle = mult > 1.001 ? '#7FE9C0' : mult < 0.999 ? '#FFB03B' : B.textSecondary;
-      c.fillText(`×${mult.toFixed(2)}`, info.x + info.w - padX, ry);
-    }
+    // Weapon performance stats are intentionally hidden.
 
     // ATTACHMENTS label + cards.
     if (wl.attachCards.length) {
@@ -18880,13 +18407,11 @@ export class Renderer {
     const ngActive = profile.ngPlusActive;
     const ngLabel = ngActive ? '◉ NG+ ENGAGED — MORE ENEMIES, MORE ELITES' : '◎ NG+ OFF — MORE ENEMIES, MORE ELITES';
     this.drawBlueprintButton(c, sl.ngToggle, ngLabel, ngActive, forge.hoverIndex === 910, t);
-    this.drawBuildSummary(c, sl.summary, profile, 'BUILD OVERVIEW', t);
   }
 
   /** STEP 4 — DEPLOY: final review + launch. */
   private drawWizardDeploy(c: CanvasRenderingContext2D, content: Rect, portrait: boolean, profile: PlayerProfile, forge: ForgeState, t: number) {
     const dl = computeDeployLayout(content, portrait);
-    this.drawBuildSummary(c, dl.summary, profile, 'DEPLOYMENT REVIEW', t);
     this.drawBlueprintButton(c, dl.deployBtn, '⚔ DEPLOY', true, forge.hoverIndex === 950, t);
   }
 
@@ -19785,8 +19310,6 @@ export class Renderer {
     c.fillText(`❤ ${player.hp}/${player.maxHp}`, w - 24, 16);
     c.fillStyle = '#FFA500';
     c.fillText(`💣 ${player.hellstormAmmo}/${player.hellstormMaxAmmo}`, w - 24, 34);
-    c.fillStyle = '#FFD700';
-    c.fillText(`★ ${player.score}`, w - 24, 52);
 
     // === NODE STRIP — vertical list with enhanced cards ===
     const stripTop = h * G.MAP_STRIP_Y;
@@ -19921,40 +19444,13 @@ export class Renderer {
         c.font = `500 12px ${t.bodyFont}`;
         c.fillStyle = isCompleted ? '#333' : '#00FF88';
         c.fillText('HEAL + AMMO', infoX, cy + cardH / 2);
-      } else if (node.enemies.length > 0) {
-        const totalEnemies = node.enemies.reduce((sum, e) => sum + e.count, 0);
-        c.font = `500 12px ${t.bodyFont}`;
-        c.fillStyle = isCompleted ? '#333' : 'rgba(255,255,255,0.35)';
-        c.fillText(`${totalEnemies} hostiles`, infoX, cy + cardH / 2 - 7);
-        c.font = `500 11px ${t.bodyFont}`;
-        c.fillStyle = isCompleted ? '#222' : 'rgba(255,100,100,0.35)';
-        c.fillText(`×${node.difficultyMult.toFixed(1)}`, infoX, cy + cardH / 2 + 9);
       }
 
       c.globalAlpha = 1.0;
     }
 
-    // === ENEMY DETAIL PANEL (below list, above button) ===
+    // Encounter composition summary hidden; retain the engage/rest action.
     const curNode = nm.currentLayer < nm.totalLayers ? nm.nodes[nm.currentLayer] : null;
-    if (curNode && curNode.type !== NodeType.REST && curNode.enemies.length > 0) {
-      const detY = stripTop + stripH + 8;
-      c.textAlign = 'center';
-      c.textBaseline = 'top';
-      c.font = `500 11px ${t.bodyFont}`;
-      c.fillStyle = 'rgba(255,255,255,0.3)';
-
-      const parts: string[] = [];
-      for (const eg of curNode.enemies) {
-        const archLabel = eg.type === EnemyType.FODDER ? 'Swarm'
-          : eg.type === EnemyType.ARTILLERY ? 'Sniper'
-          : eg.type === EnemyType.BRUTE ? 'Heavy'
-          : eg.type === EnemyType.WRAITH ? 'Harasser'
-          : eg.type === EnemyType.INFILTRATOR ? 'Duelist'
-          : String(eg.type);
-        parts.push(`${archLabel} ×${eg.count}`);
-      }
-      c.fillText(parts.join('   ·   '), w / 2, detY);
-    }
 
     // === ENGAGE / REST BUTTON ===
     if (engageBox && curNode) {

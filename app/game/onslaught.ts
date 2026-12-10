@@ -1200,6 +1200,7 @@ export class OnslaughtSystem {
   }
 
   drawHud(v: JuiceView, time: number, score: number) {
+    void score; // Scoring continues in the engine; the value is not displayed.
     const c = v.juiceCtx();
     const cw = c.canvas.width, ch = c.canvas.height;
     const K = ONSLAUGHT.koth;
@@ -1222,29 +1223,23 @@ export class OnslaughtSystem {
     c.fillStyle = 'rgba(255,255,255,0.55)';
     c.fillText('THE PIT · ONSLAUGHT', x, y);
     y += 30;
-    c.font = '600 32px "Teko", "Impact", sans-serif';
-    c.fillStyle = '#FFFFFF';
-    c.fillText(fmt(score), x, y);
-    y += 22;
-    // Mouth gate
-    const P = ONSLAUGHT.mouthPhases, G = ONSLAUGHT.mouthUnlockScore;
-    const gate = Math.min(this.mouthPhase, P - 1) * G;
-    const frac = Math.max(0, Math.min(1, (score - gate) / G));
+    // Keep the actionable mouth state, but hide its score gate and point meter.
     c.font = '600 16px "Teko", "Impact", sans-serif';
     if (this.mouthUnlocked) {
       c.fillStyle = `rgba(255,59,59,${(0.75 + 0.25 * Math.sin(time * 6)).toFixed(3)})`;
-      c.fillText(`THE MOUTH · PHASE ${this.mouthPhase}/${P} · ${Math.ceil(100 * this.mouthHp / this.mouthMaxHp)}% · SHOOT IT`, x, y);
+      c.fillText('THE MOUTH · SHOOT IT', x, y);
+      y += 8;
+      c.shadowBlur = 0;
+      c.fillStyle = 'rgba(255,255,255,0.12)'; c.fillRect(x - 200, y, 200, 4);
+      c.fillStyle = ONSLAUGHT.accent;
+      c.fillRect(x - 200, y, 200 * (this.mouthHp / this.mouthMaxHp), 4);
+      y += 34;
+      c.shadowBlur = 6;
     } else {
       c.fillStyle = 'rgba(255,255,255,0.45)';
-      c.fillText(`THE MOUTH · SEALED · GATE ${this.mouthPhase + 1}/${P} · ${fmt(this.nextGateScore)}`, x, y);
+      c.fillText('THE MOUTH · SEALED', x, y);
+      y += 42;
     }
-    y += 8;
-    c.shadowBlur = 0;
-    c.fillStyle = 'rgba(255,255,255,0.12)'; c.fillRect(x - 200, y, 200, 4);
-    c.fillStyle = this.mouthUnlocked ? ONSLAUGHT.accent : 'rgba(255,255,255,0.6)';
-    c.fillRect(x - 200, y, 200 * (this.mouthUnlocked ? this.mouthHp / this.mouthMaxHp : frac), 4);
-    y += 34;
-    c.shadowBlur = 6;
 
     // Mission track
     const cur = this.queue[0];
@@ -1274,8 +1269,6 @@ export class OnslaughtSystem {
     c.fillStyle = 'rgba(255,255,255,0.45)';
     c.fillText(`THEN ▸ ${this.label(this.queue[1])} · ${this.label(this.queue[2])}`, x, y);
     y += 20;
-    c.fillText(`TAKEN ${this.captured} · LOST ${this.failed} · REWARD +${fmt(this.reward())}`, x, y);
-    y += 26;
     // SLICE 3/4 — pup status
     c.font = '600 20px "Teko", "Impact", sans-serif';
     c.fillStyle = this.pupDown ? '#FFFFFF' : this.pupColor;

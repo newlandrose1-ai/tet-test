@@ -202,6 +202,9 @@ export interface TriadDrone {
 export interface TriadState {
   role: TriadRole;
   decisionTimer: number;
+  orbitAngle: number | null; // assigned from spawn position on first update
+  aggroStacks: number;       // 0 = intact squad, 1 = two alive, 2 = last member
+  aggroGlow: number;         // smoothed subtle red-orange survivor aura, 0..1
   // STALKER — cloak + dash
   cloaked: boolean;       // true while hidden (low alpha, harder to read)
   cloakAlpha: number;     // 0..1 render alpha, eased toward target
@@ -253,6 +256,11 @@ export interface BastionState {
   droneCd: number;
   // Oil trail (phase 3)
   oilCd: number;
+  // Close-range air-aura attack (shared across phases)
+  airAuraCooldown: number;
+  airAuraTelegraph: number;
+  airAuraActive: number;
+  airAuraHitPlayer: boolean;
   // Cosmetic
   coreGlow: number;              // 0-1 animated core heat (rises with phase)
   bodyAngle: number;             // slow fortress rotation
@@ -387,6 +395,12 @@ export interface UmbraState {
   phase: UmbraPhase;
   // cinematic lockout (chassis reveal explode beat)
   revealTimer: number;               // >0 = mid chassis-explode cutscene
+  teleportCooldown: number;           // time until the next reposition
+  teleportTelegraph: number;          // >0 = destination marker before a safe teleport
+  teleportFlash: number;              // brief emergence flash after teleporting
+  teleportTargetX: number;
+  teleportTargetY: number;
+  teleportCount: number;               // alternates the destination around the player
   // ---- Phase 1 chassis ----
   fireCd: number;                    // chassis cannon cadence
   bodyAngle: number;                 // slow menacing hull rotation (cosmetic)
@@ -407,6 +421,10 @@ export interface UmbraState {
   waveTimer: number;                 // time left in the current wave
   burstTimer: number;                // spacing between radial bursts
   spinPhase: number;                 // rotates burst origin angle for readable spirals
+  patternTimer: number;               // time until the next aimed pattern tell
+  patternTelegraph: number;           // >0 = fan/lane pattern warning
+  patternIndex: number;               // alternates broad fan and separated firing lanes
+  patternAngle: number;               // locked direction for the warned pattern
   completedDamagePhases: number;     // damage windows survived so far
   vulnerable: boolean;               // true only during a DAMAGE_WINDOW wave
   // ---- Phase 3 chomp ----
@@ -1651,7 +1669,12 @@ export interface PlayerProfile {
 }
 
 // ===== SECOND COURSE — KEY FRAGMENTS (the SEAL) =====
-/** The four major enemies that each yield a unique key fragment on first kill. */
+/**
+ * Guaranteed campaign route (kill each carrier by any player-caused method):
+ * Wave 5 VORTEX → STORM, Wave 7 IGNI → EMBER, Wave 8 FIRESTARTER → PYRE,
+ * Wave 9 ARES → WAR. Skirmish is an alternate random source from threat levels
+ * 2 (VORTEX/IGNI), 3 (FIRESTARTER), and 4 (ARES). The key grant is first-kill only.
+ */
 export const KEY_FRAGMENT_ORDER = ['FIRESTARTER', 'ARES', 'VORTEX', 'IGNI'] as const;
 export type KeyFragmentId = typeof KEY_FRAGMENT_ORDER[number];
 /** Presentation for each fragment — the icon, short label, and accent used in the

@@ -3,7 +3,7 @@
  * localStorage-backed save system for meta-progression, sigil tracking, and weapon mods.
  */
 import type { PlayerProfile, SigilMetric, SigilLevelProgress, WeaponSlot, OrdnanceModifier } from './types';
-import { PowerWeaponType, GadgetType, DEFAULT_KEY_BINDINGS } from './types';
+import { PowerWeaponType, GadgetType, DEFAULT_KEY_BINDINGS, KEY_FRAGMENT_ORDER } from './types';
 import { ORDNANCE_CATALOG, SKIRMISH_TIERS } from './asset-config';
 
 const STORAGE_KEY = 'hellshock_profile';
@@ -139,6 +139,13 @@ export function loadProfile(): PlayerProfile {
         }
       }
     }
+    const validKeyFragments = new Set<string>(KEY_FRAGMENT_ORDER);
+    const keyFragments: string[] = Array.isArray(parsed.keyFragments)
+      ? Array.from(new Set((parsed.keyFragments as unknown[]).filter(
+        (fragment): fragment is string => typeof fragment === 'string' && validKeyFragments.has(fragment),
+      )))
+      : [];
+    const allKeyFragmentsCollected = KEY_FRAGMENT_ORDER.every((fragment) => keyFragments.includes(fragment));
     return {
       commanderName: typeof parsed.commanderName === 'string' ? parsed.commanderName : def.commanderName,
       completedRuns: parsed.completedRuns ?? def.completedRuns,
@@ -238,17 +245,9 @@ export function loadProfile(): PlayerProfile {
       })(),
       combatPrimerSeen: parsed.combatPrimerSeen ?? def.combatPrimerSeen,
       skirmishNextRunBoon: parsed.skirmishNextRunBoon ?? def.skirmishNextRunBoon,
-      // SECOND COURSE — the SEAL. Keep only valid major ids; recompute unlock.
-      keyFragments: (() => {
-        const valid = ['FIRESTARTER', 'ARES', 'VORTEX', 'IGNI'];
-        const list = Array.isArray(parsed.keyFragments)
-          ? parsed.keyFragments.filter((f: any) => valid.includes(f)) : [];
-        return Array.from(new Set(list)) as string[];
-      })(),
-      expansionBossUnlocked: parsed.expansionBossUnlocked
-        ?? (Array.isArray(parsed.keyFragments)
-          && ['FIRESTARTER', 'ARES', 'VORTEX', 'IGNI'].every((f) => parsed.keyFragments.includes(f)))
-        ?? def.expansionBossUnlocked,
+      // SECOND COURSE — normalized above; a complete key set always opens the seal.
+      keyFragments,
+      expansionBossUnlocked: parsed.expansionBossUnlocked === true || allKeyFragmentsCollected,
       expansionBossDefeated: parsed.expansionBossDefeated ?? def.expansionBossDefeated,
       veteranXp: Math.max(0, Math.floor(Number(parsed.veteranXp) || 0)),
       veteranXpEarnedTotal: Math.max(0, Math.floor(Number(parsed.veteranXpEarnedTotal ?? parsed.veteranXp) || 0)),
