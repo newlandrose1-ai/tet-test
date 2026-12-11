@@ -1208,6 +1208,10 @@ export class GameEngine {
   /** Phase 2 Sandbox — expose window.TET_SANDBOX for rig/stronghold telemetry. */
   private installSandbox() {
     this.refreshRigMods();
+    if (process.env.NODE_ENV === 'production' || process.env.NEXT_PUBLIC_ENABLE_GAME_SANDBOX !== 'true') {
+      this.sandbox = null;
+      return;
+    }
     // Debug handle so the sandbox console can inspect live rig state.
     if (typeof window !== 'undefined') (window as any).TET_ENGINE = this;
     this.sandbox = installSandboxHarness({
@@ -1786,7 +1790,7 @@ export class GameEngine {
   }
 
   /** Runtime entitlement mirror only; saveProfile deliberately strips this field. */
-  public setPaidRigBundleOwned(owned: boolean) {
+  private setPaidRigBundleOwned(owned: boolean) {
     const equippedPaidRig = this.playerProfile.equippedRig === 'SARGE' || this.playerProfile.equippedRig === 'MASTODON';
     const ownershipChanged = this.playerProfile.paidRigBundleOwned !== owned;
     if (!ownershipChanged && (owned || !equippedPaidRig)) return;
