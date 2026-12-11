@@ -45,13 +45,14 @@ export class AudioManager {
   private musicXfadeTimer: ReturnType<typeof setTimeout> | null = null;
   private static readonly MUSIC_XFADE = 2.0;         // seconds — track-to-track crossfade
   private musicIndex: number = 0;
+  private musicWanted = false;
   private musicLoaded: boolean = false;
   private musicPlaying: boolean = false;
   private static readonly MUSIC_PATHS: string[] = [
-    'audio/attrition_protocol.mp3',
-    'audio/cinder_tread.mp3',
-    'audio/forty_tons_of_steel.mp3',
-    'audio/concrete_teeth.mp3',
+    'audio/tank_eat_tank_gameplay_intro.mp3',
+    'audio/tank_eat_tank_industrial_rock_no_dubstep.mp3',
+    'audio/tank_eat_tank_boss_battle_theme.mp3',
+    'audio/tank_eat_tank_level_up_stinger.mp3',
   ];
   private static readonly MUSIC_VOLUME = 0.18; // moderate — audible but doesn't drown SFX
 
@@ -210,11 +211,9 @@ export class AudioManager {
       })
     );
     this.musicBuffers = buffers.filter((b): b is AudioBuffer => b !== null);
-    // Shuffle the playlist order
-    for (let i = this.musicBuffers.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [this.musicBuffers[i], this.musicBuffers[j]] = [this.musicBuffers[j], this.musicBuffers[i]];
-    }
+    // A deployment may begin before all tracks finish decoding. Start only when
+    // gameplay has requested music; never race the launch/menu theme at boot.
+    if (this.musicWanted) this.startMusic();
   }
 
   /** Fetch + decode the menu/launch theme. Starts it if a menu already asked for it. */
@@ -260,8 +259,10 @@ export class AudioManager {
   setMenuTheme(on: boolean) {
     if (on === this.menuThemeWanted) return;
     this.menuThemeWanted = on;
+    this.musicWanted = !on;
     if (on) {
       this.stopMusic();
+      this.musicIndex = 0;
       this.startMenuTheme();
     } else {
       this.stopMenuTheme();
