@@ -5,22 +5,34 @@
 import type { PlayerProfile, SigilMetric, SigilLevelProgress, WeaponSlot, OrdnanceModifier, ProfileEquipmentUsage } from './types';
 import { PowerWeaponType, GadgetType, DEFAULT_KEY_BINDINGS, KEY_FRAGMENT_ORDER } from './types';
 import { ORDNANCE_CATALOG, GADGET_CATALOG, SKIRMISH_TIERS } from './asset-config';
+import {
+  addLifetimePlaytime,
+  legacyProgressToPlaytime,
+  operatorProgressFromPlaytime,
+  operatorSecondsToNextLevel,
+  operatorXpToNextLevel,
+} from './profile-progression';
 
 const STORAGE_KEY = 'hellshock_profile';
+export const PROFILE_SCHEMA_VERSION = 3;
+
+let pendingLegacyProfileBackup: { raw: string; version: number } | null = null;
 
 function defaultProfile(): PlayerProfile {
   return {
+    schemaVersion: PROFILE_SCHEMA_VERSION,
     commanderName: null,
     completedRuns: 0,
     operatorLevel: 1,
-    operatorXp: 0,
-    equipmentUsage: { rigs: {}, gadgets: {}, ordnance: {} },
+    lifetimePlaytimeSeconds: 0,
+    equipmentUsage: { rigs: {}, gadgets: {} },
+    ordnanceKills: {},
     lifetimeMetrics: {
       dashKills: 0,
       totalDevours: 0,
       enemiesKilled: 0,
       wavesCleared: 0,
-      score: 0,
+      pitScore: 0,
       timeSurvived: 0,
       // HELLSTORM shotgun-pellet kills — feeds the THORN achievement unlock (500).
       shotgunKills: 0,
@@ -30,8 +42,6 @@ function defaultProfile(): PlayerProfile {
     rewards: [],
     selectedMods: { MALICE: null, HELLSTORM: null },
     activeTitle: null,
-    goldenStars: 0,
-    goldenStarsEarnedTotal: 0,
     unlockedMods: [],
     // MICRO_WARHEAD is the free starter ordnance, always owned + equipped.
     unlockedPowerWeapons: [PowerWeaponType.MICRO_WARHEAD],
@@ -55,7 +65,7 @@ function defaultProfile(): PlayerProfile {
     bossMeter: 0,
     bossUnlocked: false,
     bossDefeated: false,
-    bossProgress: { everDefeated: {}, clearedThisCycle: {}, killCount: {}, ngPlusKillCount: {} },
+    bossProgress: { everDefeated: {}, clearedThisCycle: {}, killCount: {} },
     // Boss sigil slot — empty until the player unlocks + equips an artifact.
     equippedSigil: null,
     // Cannon tuning — tier 1, neutral sliders, no attachment.
@@ -65,8 +75,6 @@ function defaultProfile(): PlayerProfile {
     equippedShotgunAmmo: 'BUCK',
     // Cannon attachments — none unlocked yet.
     unlockedAttachments: [],
-    ngPlusUnlocked: false,
-    ngPlusActive: false,
     // Combat assist — auto-cannon proximity fire is opt-in, off by default so
     // the desktop skill experience is unchanged unless the player enables it.
     assistAutoFire: false,
@@ -132,7 +140,7 @@ function legacyRankFromSavedData(parsed: any): { level: number; progress: number
   let remaining = Math.max(0,
     (Number(m.enemiesKilled) || 0) + (Number(m.totalDevours) || 0) * 3
     + (Number(m.dashKills) || 0) * 2 + (Number(m.wavesCleared) || 0) * 20
-    + (Number(parsed.goldenStarsEarnedTotal) || 0) * 15 + (Number(parsed.completedRuns) || 0) * 40);
+    + (Number(parsed.completedRuns) || 0) * 40);
   let level = 1;
   let need = 100;
   while (remaining >= need && level < 99) {
@@ -143,17 +151,25 @@ function legacyRankFromSavedData(parsed: any): { level: number; progress: number
   return { level, progress: need > 0 ? Math.max(0, Math.min(1, remaining / need)) : 0 };
 }
 
-function normalizeOperatorProgress(parsed: any): { level: number; xp: number } {
+function resolveLifetimePlaytime(parsed: any): number {
+  const savedTime = Number(parsed?.lifetimePlaytimeSeconds);
+  if (Number.isFinite(savedTime) && savedTime >= 0) return Math.floor(Math.min(Number.MAX_SAFE_INTEGER, savedTime));
+
+  const historicalTime = Number(parsed?.lifetimeMetrics?.timeSurvived);
   const savedLevel = Number(parsed?.operatorLevel);
-  const levelWasSaved = parsed?.operatorLevel !== undefined && parsed?.operatorLevel !== null && Number.isFinite(savedLevel);
-  const level = Math.max(1, Math.min(50, Math.floor(levelWasSaved ? savedLevel : legacyRankFromSavedData(parsed).level)));
-  if (level >= 50) return { level: 50, xp: 0 };
-  const need = operatorXpToNextLevel(level);
   const savedXp = Number(parsed?.operatorXp);
-  const xp = levelWasSaved && Number.isFinite(savedXp)
-    ? Math.max(0, Math.min(need - 1, Math.floor(savedXp)))
-    : Math.floor(legacyRankFromSavedData(parsed).progress * need);
-  return { level, xp };
+  let convertedProgress = 0;
+  if (Number.isFinite(savedLevel) && savedLevel >= 1) {
+    convertedProgress = legacyProgressToPlaytime(savedLevel, savedXp);
+  } else {
+    const legacy = legacyRankFromSavedData(parsed);
+    const legacyXp = Math.floor(legacy.progress * operatorXpToNextLevel(legacy.level));
+    convertedProgress = legacyProgressToPlaytime(legacy.level, legacyXp);
+  }
+  return Math.floor(Math.min(Number.MAX_SAFE_INTEGER, Math.max(
+    Number.isFinite(historicalTime) ? Math.max(0, historicalTime) : 0,
+    convertedProgress,
+  )));
 }
 
 function normalizeEquipmentUsage(parsed: any): ProfileEquipmentUsage {
@@ -170,19 +186,97 @@ function normalizeEquipmentUsage(parsed: any): ProfileEquipmentUsage {
   return {
     rigs: normalize(source.rigs, new Set(VALID_RIGS)),
     gadgets: normalize(source.gadgets, new Set([...Object.values(GadgetType), ...GADGET_CATALOG.map((g) => String(g.type))])),
-    ordnance: normalize(source.ordnance, new Set(Object.values(PowerWeaponType))),
   };
 }
 
-export function loadProfile(): PlayerProfile {
+function normalizeLifetimeMetrics(parsed: any): PlayerProfile['lifetimeMetrics'] {
+  const defaults = defaultProfile().lifetimeMetrics;
+  const source = parsed?.lifetimeMetrics && typeof parsed.lifetimeMetrics === 'object' ? parsed.lifetimeMetrics : {};
+  const normalized = { ...defaults };
+  for (const key of Object.keys(defaults) as SigilMetric[]) {
+    const value = Number(source[key]);
+    if (Number.isFinite(value) && value >= 0) normalized[key] = value;
+  }
+  return normalized;
+}
+
+function normalizeOrdnanceKills(parsed: any): Partial<Record<PowerWeaponType, number>> {
+  const source = parsed?.ordnanceKills && typeof parsed.ordnanceKills === 'object' ? parsed.ordnanceKills : {};
+  const normalized: Partial<Record<PowerWeaponType, number>> = {};
+  for (const type of Object.values(PowerWeaponType)) {
+    const value = Number(source[type]);
+    if (Number.isFinite(value) && value > 0) normalized[type] = Math.floor(value);
+  }
+  return normalized;
+}
+
+function normalizedBossProgress(parsed: any): PlayerProfile['bossProgress'] {
+  const source = parsed?.bossProgress && typeof parsed.bossProgress === 'object' ? parsed.bossProgress : {};
+  const killCount: Record<string, number> = {};
+  const legacyKills = source.killCount && typeof source.killCount === 'object' ? source.killCount : {};
+  const legacyNgKills = source.ngPlusKillCount && typeof source.ngPlusKillCount === 'object' ? source.ngPlusKillCount : {};
+  for (const boss of ['BASTION', 'TRIAD', 'UMBRA']) {
+    const kills = Math.max(0, Math.floor(Number(legacyKills[boss]) || 0));
+    // Preserve already-earned T3 sigils while retiring NG+ state.
+    killCount[boss] = Math.max(kills, Number(legacyNgKills[boss]) > 0 ? 3 : 0);
+  }
+  return {
+    everDefeated: source.everDefeated && typeof source.everDefeated === 'object' ? { ...source.everDefeated } : {},
+    clearedThisCycle: source.clearedThisCycle && typeof source.clearedThisCycle === 'object' ? { ...source.clearedThisCycle } : {},
+    killCount,
+  };
+}
+
+function backupLegacyProfile(raw: string, version: number): boolean {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const backupBaseKey = `${STORAGE_KEY}_backup_v${version}`;
+    let backupKey = backupBaseKey;
+    let existing = localStorage.getItem(backupKey);
+    if (existing === raw) return true;
+    let suffix = 2;
+    while (existing !== null) {
+      backupKey = `${backupBaseKey}_${suffix++}`;
+      existing = localStorage.getItem(backupKey);
+      if (existing === raw) return true;
+    }
+    localStorage.setItem(backupKey, raw);
+    return localStorage.getItem(backupKey) === raw;
+  } catch {
+    return false;
+  }
+}
+
+function clearPendingLegacyBackup(raw: string, version: number): void {
+  if (pendingLegacyProfileBackup?.raw === raw && pendingLegacyProfileBackup.version === version) {
+    pendingLegacyProfileBackup = null;
+  }
+}
+
+export function loadProfile(): PlayerProfile {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaultProfile();
-    const parsed = JSON.parse(raw);
+    let parsed: any;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      const backedUp = backupLegacyProfile(raw, 0);
+      if (backedUp) clearPendingLegacyBackup(raw, 0);
+      else pendingLegacyProfileBackup = { raw, version: 0 };
+      return defaultProfile();
+    }
+    const savedSchemaVersion = Math.max(0, Math.floor(Number(parsed?.schemaVersion) || 0));
+    if (savedSchemaVersion !== PROFILE_SCHEMA_VERSION) {
+      const backupVersion = savedSchemaVersion || 1;
+      if (backupLegacyProfile(raw, backupVersion)) clearPendingLegacyBackup(raw, backupVersion);
+      else pendingLegacyProfileBackup = { raw, version: backupVersion };
+    }
     // Merge with defaults to handle schema upgrades
     const def = defaultProfile();
     const legacyRank = legacyRankFromSavedData(parsed);
-    const operatorProgress = normalizeOperatorProgress(parsed);
+    const lifetimePlaytimeSeconds = resolveLifetimePlaytime(parsed);
+    const operatorLevel = operatorProgressFromPlaytime(lifetimePlaytimeSeconds).level;
     const rigStats = parseRigStats(parsed);
     const isLegacyProgressSave = parsed.operatorLevel === undefined || parsed.operatorLevel === null;
     const unlockedRigs = Array.isArray(parsed.unlockedRigs)
@@ -211,23 +305,20 @@ export function loadProfile(): PlayerProfile {
       )))
       : [];
     const allKeyFragmentsCollected = KEY_FRAGMENT_ORDER.every((fragment) => keyFragments.includes(fragment));
-    return {
+    const profile: PlayerProfile = {
+      schemaVersion: PROFILE_SCHEMA_VERSION,
       commanderName: typeof parsed.commanderName === 'string' ? parsed.commanderName : def.commanderName,
       completedRuns: parsed.completedRuns ?? def.completedRuns,
-      operatorLevel: operatorProgress.level,
-      operatorXp: operatorProgress.xp,
+      operatorLevel,
+      lifetimePlaytimeSeconds,
       equipmentUsage: normalizeEquipmentUsage(parsed),
-      lifetimeMetrics: { ...def.lifetimeMetrics, ...(parsed.lifetimeMetrics || {}) },
+      ordnanceKills: normalizeOrdnanceKills(parsed),
+      lifetimeMetrics: normalizeLifetimeMetrics(parsed),
       sigilProgress,
       completedSigils: parsed.completedSigils ?? def.completedSigils,
       rewards: parsed.rewards ?? def.rewards,
       selectedMods: { ...def.selectedMods, ...(parsed.selectedMods || {}) },
       activeTitle: parsed.activeTitle ?? def.activeTitle,
-      // Migration: legacy "ichor" balances carry over 1:1 as Golden Stars so no
-      // player loses their earned currency in the rename.
-      goldenStars: parsed.goldenStars ?? parsed.ichor ?? def.goldenStars,
-      goldenStarsEarnedTotal: parsed.goldenStarsEarnedTotal
-        ?? parsed.goldenStars ?? parsed.ichor ?? def.goldenStarsEarnedTotal,
       unlockedMods: Array.isArray(parsed.unlockedMods) ? parsed.unlockedMods : def.unlockedMods,
       // Ordnance loadout — always guarantee MICRO_WARHEAD is owned so the player
       // is never left with an empty heavy slot after a migration.
@@ -276,12 +367,7 @@ export function loadProfile(): PlayerProfile {
       bossMeter: parsed.bossMeter ?? def.bossMeter,
       bossUnlocked: parsed.bossUnlocked ?? def.bossUnlocked,
       bossDefeated: parsed.bossDefeated ?? def.bossDefeated,
-      bossProgress: {
-        everDefeated: parsed.bossProgress?.everDefeated ?? {},
-        clearedThisCycle: parsed.bossProgress?.clearedThisCycle ?? {},
-        killCount: parsed.bossProgress?.killCount ?? {},
-        ngPlusKillCount: parsed.bossProgress?.ngPlusKillCount ?? {},
-      },
+      bossProgress: normalizedBossProgress(parsed),
       equippedSigil: (['RESOLVE', 'INTEGRITY', 'CONVICTION'].includes(parsed.equippedSigil)
         ? parsed.equippedSigil : def.equippedSigil),
       cannonTuning: {
@@ -297,8 +383,6 @@ export function loadProfile(): PlayerProfile {
       equippedShotgunAmmo: (['BUCK', 'SLUG', 'INCENDIARY'].includes(parsed.equippedShotgunAmmo)
         ? parsed.equippedShotgunAmmo : def.equippedShotgunAmmo),
       unlockedAttachments: Array.isArray(parsed.unlockedAttachments) ? parsed.unlockedAttachments : def.unlockedAttachments,
-      ngPlusUnlocked: parsed.ngPlusUnlocked ?? def.ngPlusUnlocked,
-      ngPlusActive: parsed.ngPlusActive ?? def.ngPlusActive,
       assistAutoFire: parsed.assistAutoFire ?? def.assistAutoFire,
       skillPoints: parsed.skillPoints ?? def.skillPoints,
       skillPointsEarnedTotal: parsed.skillPointsEarnedTotal ?? parsed.skillPoints ?? def.skillPointsEarnedTotal,
@@ -327,7 +411,16 @@ export function loadProfile(): PlayerProfile {
       skirmishKillsTotal: Math.max(0, Math.floor(Number(parsed.skirmishKillsTotal) || 0)),
       apexSpecs: (parsed.apexSpecs && typeof parsed.apexSpecs === 'object') ? { ...parsed.apexSpecs } : {},
     };
+    // Commit migration only after a verified backup; saveProfile retries a failed
+    // backup later and refuses to replace the original profile until it succeeds.
+    if (savedSchemaVersion < PROFILE_SCHEMA_VERSION
+      && !pendingLegacyProfileBackup) saveProfile(profile);
+    return profile;
   } catch {
+    if (raw) {
+      if (backupLegacyProfile(raw, 0)) clearPendingLegacyBackup(raw, 0);
+      else pendingLegacyProfileBackup = { raw, version: 0 };
+    }
     return defaultProfile();
   }
 }
@@ -368,9 +461,17 @@ export function investApexSpec(
 
 export function saveProfile(profile: PlayerProfile): void {
   try {
+    if (pendingLegacyProfileBackup) {
+      if (!backupLegacyProfile(pendingLegacyProfileBackup.raw, pendingLegacyProfileBackup.version)) return;
+      pendingLegacyProfileBackup = null;
+    }
     // Google Play owns the entitlement; do not serialize even the live in-memory
     // mirror into the user-editable profile save.
-    const { paidRigBundleOwned: _runtimeOnly, ...persistedProfile } = profile;
+    const { paidRigBundleOwned: _runtimeOnly, ...persistedProfile } = {
+      ...profile,
+      schemaVersion: PROFILE_SCHEMA_VERSION,
+      operatorLevel: operatorProgressFromPlaytime(profile.lifetimePlaytimeSeconds).level,
+    };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(persistedProfile));
   } catch {
     // Storage full or unavailable — silently fail
@@ -433,38 +534,6 @@ export function setSigilProgress(
   return {
     ...profile,
     sigilProgress: { ...profile.sigilProgress, [sigilId]: { level, progress } },
-  };
-}
-
-/**
- * GOLDEN STAR award formula — aggression-weighted ONLY. Time survived is
- * deliberately excluded so the economy itself rewards predation, never passive
- * camping. Performance stars stack on top of the flat per-mission baseline
- * (see GC.STAR_MISSION_BASELINE, awarded separately on mission complete).
- */
-export function computeStarAward(run: {
-  totalDevours: number; dashKills: number; maxChain: number; wavesCleared: number;
-}): number {
-  return Math.round(
-    run.totalDevours * 2 +
-    run.dashKills * 6 +
-    run.maxChain * 4 +
-    run.wavesCleared * 15
-  );
-}
-
-/**
- * Add Golden Stars to the profile (returns new profile). Tracks lifetime earned
- * total and clamps the live balance to the (currently uncapped) economy cap so
- * the architecture is cap-ready without locking a Phase 1 value.
- */
-export function awardStars(profile: PlayerProfile, amount: number, cap: number | null = null): PlayerProfile {
-  if (amount <= 0) return profile;
-  const nextBalance = cap != null ? Math.min(profile.goldenStars + amount, cap) : profile.goldenStars + amount;
-  return {
-    ...profile,
-    goldenStars: nextBalance,
-    goldenStarsEarnedTotal: profile.goldenStarsEarnedTotal + amount,
   };
 }
 
@@ -538,29 +607,22 @@ export function markBossDefeated(profile: PlayerProfile): PlayerProfile {
   return { ...profile, bossDefeated: true };
 }
 
-// ===== BOSS SIGILS + NG+ progression =====
+// ===== BOSS SIGILS =====
 import type { BossId, BossSigilId } from './types';
 
-/** Record a boss defeat: bump the lifetime kill count (and NG+ count when NG+
- *  is engaged), flip NG+ availability after the first UMBRA kill, and unlock the
- *  REVENANT rig on the second UMBRA kill. Also flips everDefeated/clearedThisCycle. */
+/** Record a boss defeat, preserving hierarchy progress and lifetime sigil tiers. */
 export function recordBossKill(profile: PlayerProfile, boss: BossId): PlayerProfile {
   const bp = profile.bossProgress;
   const killCount = { ...(bp.killCount || {}) };
-  const ngPlusKillCount = { ...(bp.ngPlusKillCount || {}) };
   killCount[boss] = (killCount[boss] || 0) + 1;
-  if (profile.ngPlusActive) ngPlusKillCount[boss] = (ngPlusKillCount[boss] || 0) + 1;
-  const umbraKills = killCount['UMBRA'] || 0;
   return {
     ...profile,
     bossProgress: {
       everDefeated: { ...bp.everDefeated, [boss]: true },
       clearedThisCycle: { ...bp.clearedThisCycle, [boss]: true },
       killCount,
-      ngPlusKillCount,
     },
     bossDefeated: true,
-    ngPlusUnlocked: profile.ngPlusUnlocked || umbraKills >= 1,
   };
 }
 
@@ -568,12 +630,6 @@ export function recordBossKill(profile: PlayerProfile, boss: BossId): PlayerProf
  *  player owns (tier >= 1) can be equipped. */
 export function setEquippedSigil(profile: PlayerProfile, id: BossSigilId | null): PlayerProfile {
   return { ...profile, equippedSigil: id };
-}
-
-/** Toggle NG+ on/off (only meaningful once ngPlusUnlocked). */
-export function setNgPlus(profile: PlayerProfile, active: boolean): PlayerProfile {
-  // Menu rework: NG+ is available from the start.
-  return { ...profile, ngPlusActive: active };
 }
 
 // ===== CANNON TUNING + SHOTGUN AMMO =====
@@ -635,20 +691,18 @@ export function unlockAttachment(
   };
 }
 
-/** A mod is available to equip if it is free (cost 0) or has been unlocked. */
-export function isModUnlocked(profile: PlayerProfile, mod: { id: string; starCost: number }): boolean {
-  return mod.starCost <= 0 || profile.unlockedMods.includes(mod.id);
+/** Legacy mods remain available without a removed currency gate. */
+export function isModUnlocked(profile: PlayerProfile, mod: { id: string }): boolean {
+  void profile;
+  void mod;
+  return true;
 }
 
-/** Spend Golden Stars to permanently unlock a mod. Returns the same profile if unaffordable. */
-export function unlockMod(profile: PlayerProfile, mod: { id: string; starCost: number }): PlayerProfile {
-  if (isModUnlocked(profile, mod)) return profile;
-  if (profile.goldenStars < mod.starCost) return profile;
-  return {
-    ...profile,
-    goldenStars: profile.goldenStars - mod.starCost,
-    unlockedMods: [...profile.unlockedMods, mod.id],
-  };
+/** Preserve prior mod ownership; new mod unlocks do not consume a currency. */
+export function unlockMod(profile: PlayerProfile, mod: { id: string }): PlayerProfile {
+  return profile.unlockedMods.includes(mod.id)
+    ? profile
+    : { ...profile, unlockedMods: [...profile.unlockedMods, mod.id] };
 }
 
 // ===== HEAVY ORDNANCE — Workbench crafting & loadout (Phase 33 / Chunk 3) =====
@@ -744,56 +798,30 @@ export function setBiteDoctrine(
 }
 
 // ============================================================
-// OPERATOR LEVEL — persistent 1–50 prestige progression. Equipment unlocks
-// remain independent; XP is awarded at match end, primarily for kills.
+// OPERATOR LEVEL — uncapped lifetime playtime progression.
 // ============================================================
-export const OPERATOR_MAX_LEVEL = 50;
+export { operatorSecondsToNextLevel, operatorXpToNextLevel };
 
-export function operatorXpToNextLevel(level: number): number {
-  const current = Math.max(1, Math.min(OPERATOR_MAX_LEVEL, Math.floor(Number(level) || 1)));
-  if (current >= OPERATOR_MAX_LEVEL) return 0;
-  return Math.round(60 + current * 16 + current * current * 0.3);
+export function recordPlaytime(profile: PlayerProfile, deltaSeconds: number): PlayerProfile {
+  const lifetimePlaytimeSeconds = addLifetimePlaytime(profile.lifetimePlaytimeSeconds, deltaSeconds);
+  return {
+    ...profile,
+    lifetimePlaytimeSeconds,
+    operatorLevel: operatorProgressFromPlaytime(lifetimePlaytimeSeconds).level,
+  };
 }
 
-export function operatorRankStage(level: number): string {
-  if (level >= 50) return 'COLONEL';
-  if (level >= 45) return 'MAJOR';
-  if (level >= 35) return 'CAPTAIN';
-  if (level >= 25) return 'LIEUTENANT';
-  if (level >= 15) return 'SERGEANT';
-  if (level >= 10) return 'CORPORAL';
-  if (level >= 5) return 'PRIVATE';
-  return 'RECRUIT';
+export function getOperatorProgress(profile: PlayerProfile) {
+  return operatorProgressFromPlaytime(profile.lifetimePlaytimeSeconds);
 }
 
-export function computeOperatorXpAward(metrics: {
-  enemiesKilled?: number; totalDevours?: number; dashKills?: number; wavesCleared?: number;
-}): number {
-  const whole = (n: unknown) => Number.isFinite(Number(n)) ? Math.max(0, Math.floor(Number(n))) : 0;
-  return whole(metrics.enemiesKilled) * 2 + whole(metrics.totalDevours)
-    + whole(metrics.dashKills) + whole(metrics.wavesCleared) * 5;
-}
-
-export function awardOperatorXp(profile: PlayerProfile, amount: number): PlayerProfile {
-  let level = Math.max(1, Math.min(OPERATOR_MAX_LEVEL, Math.floor(Number(profile.operatorLevel) || 1)));
-  let xp = Math.max(0, Math.floor(Number(profile.operatorXp) || 0)) + Math.max(0, Math.floor(Number(amount) || 0));
-  while (level < OPERATOR_MAX_LEVEL) {
-    const need = operatorXpToNextLevel(level);
-    if (xp < need) break;
-    xp -= need;
-    level++;
-  }
-  if (level >= OPERATOR_MAX_LEVEL) xp = 0;
-  return { ...profile, operatorLevel: level, operatorXp: xp };
-}
-
-export type EquipmentUsageCategory = keyof ProfileEquipmentUsage;
+export type EquipmentUsageCategory = keyof ProfileEquipmentUsage | 'ordnance';
 
 export function recordEquipmentUse(
-  profile: PlayerProfile, category: EquipmentUsageCategory, id: string | null | undefined,
+  profile: PlayerProfile, category: Exclude<EquipmentUsageCategory, 'ordnance'>, id: string | null | undefined,
 ): PlayerProfile {
   if (!id) return profile;
-  const usage = profile.equipmentUsage ?? { rigs: {}, gadgets: {}, ordnance: {} };
+  const usage = profile.equipmentUsage ?? { rigs: {}, gadgets: {} };
   const bucket = usage[category] ?? {};
   return {
     ...profile,
@@ -807,32 +835,24 @@ export function recordEquipmentUse(
 export function getFavoriteEquipment(
   profile: PlayerProfile, category: EquipmentUsageCategory,
 ): { id: string; uses: number } | null {
-  const bucket = profile.equipmentUsage?.[category] ?? {};
+  const bucket = category === 'ordnance'
+    ? profile.ordnanceKills ?? {}
+    : profile.equipmentUsage?.[category] ?? {};
   const favorite = Object.entries(bucket)
     .filter(([, uses]) => Number.isFinite(Number(uses)) && Number(uses) > 0)
     .sort(([idA, usesA], [idB, usesB]) => Number(usesB) - Number(usesA) || idA.localeCompare(idB))[0];
   return favorite ? { id: favorite[0], uses: Number(favorite[1]) } : null;
 }
 
-export interface PredatorRank {
-  level: number;
-  title: string;
-  xp: number;
-  curLevelXp: number;   // xp accumulated within the current level
-  nextLevelXp: number;  // xp needed to reach the next level
-  progress: number;     // 0..1 toward the next level
-}
-
-export function getPredatorRank(profile: PlayerProfile): PredatorRank {
-  const level = Math.max(1, Math.min(OPERATOR_MAX_LEVEL, Math.floor(Number(profile.operatorLevel) || 1)));
-  const need = operatorXpToNextLevel(level);
-  const rem = level >= OPERATOR_MAX_LEVEL ? 0 : Math.max(0, Math.min(need - 1, Math.floor(Number(profile.operatorXp) || 0)));
+export function recordOrdnanceKill(profile: PlayerProfile, type: PowerWeaponType): PlayerProfile {
+  if (!Object.values(PowerWeaponType).includes(type)) return profile;
   return {
-    level,
-    title: operatorRankStage(level),
-    xp: rem,
-    curLevelXp: rem,
-    nextLevelXp: need,
-    progress: need > 0 ? Math.max(0, Math.min(1, rem / need)) : 0,
+    ...profile,
+    ordnanceKills: {
+      ...(profile.ordnanceKills ?? {}),
+      [type]: (Number(profile.ordnanceKills?.[type]) || 0) + 1,
+    },
   };
 }
+
+export type OperatorProfileProgress = ReturnType<typeof operatorProgressFromPlaytime>;

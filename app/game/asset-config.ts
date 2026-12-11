@@ -1152,9 +1152,7 @@ export const WEAPON_VISUALS: Record<string, WeaponVisual> = {
 };
 
 // ===== HEAVY ORDNANCE CATALOG — Ordnance Workbench (Phase 33 / Chunk 3) =====
-// Crafting metadata for the 3 LIVE heavy variants. Golden Stars are the sink;
-// MICRO_WARHEAD is the free starter. Costs are tuned to ~2-3 strong runs each so
-// the choice is earned, not trivial. Aggression funds the arsenal.
+// Catalog metadata for the live heavy variants. Currency unlocks are not used.
 export type OrdnanceRarity = 'STANDARD' | 'ELITE' | 'APEX';
 
 /** Rarity presentation — tier label, accent, and pip count for the Forge cards. */
@@ -1170,7 +1168,6 @@ export interface OrdnanceEntry {
   icon: string;
   /** One-line combat identity (how it converts aggression into domination). */
   tagline: string;
-  starCost: number;
   color: string;
   /** Rarity tier — drives the card's pip markers + tier tab. */
   rarity: OrdnanceRarity;
@@ -1187,7 +1184,6 @@ export const ORDNANCE_CATALOG: OrdnanceEntry[] = [
     name: 'MICRO WARHEAD',
     icon: '💥',
     tagline: 'Heavy crimson round. One committed shot, devastating point-blank AOE.',
-    starCost: 0,
     color: '#FF4530',
     rarity: 'STANDARD',
     warbondCost: 0,
@@ -1197,7 +1193,6 @@ export const ORDNANCE_CATALOG: OrdnanceEntry[] = [
     name: 'FLECHETTE',
     icon: '✦',
     tagline: 'Wide shard storm plus a concentrated core lance. Shreds packs on approach.',
-    starCost: 0,
     color: '#BFD4EC',
     rarity: 'ELITE',
     warbondCost: 80,
@@ -1207,7 +1202,6 @@ export const ORDNANCE_CATALOG: OrdnanceEntry[] = [
     name: 'CALAMITY',
     icon: '☀',
     tagline: 'A slow radiant sun that blooms into an enormous burning nova. Total area denial.',
-    starCost: 0,
     color: '#FFCB2E',
     rarity: 'APEX',
     warbondCost: 150,
@@ -1217,7 +1211,6 @@ export const ORDNANCE_CATALOG: OrdnanceEntry[] = [
     name: 'BLACK HOLE DEVICE',
     icon: '◉',
     tagline: 'A collapsing singularity that drags everything into the void. Apex ordnance.',
-    starCost: 0,
     color: '#FFB03B',
     rarity: 'APEX',
     warbondCost: 250,
@@ -1227,7 +1220,6 @@ export const ORDNANCE_CATALOG: OrdnanceEntry[] = [
     name: 'STORM CORE',
     icon: '↯',
     tagline: 'A storm node that chains lightning between packs, then blows an EMP nova. Shatters crowds.',
-    starCost: 0,
     color: '#4FC8FF',
     rarity: 'APEX',
     warbondCost: 200,
@@ -2495,17 +2487,6 @@ export const GAME_CONSTANTS = {
     { id: 'HOT_LOADS',      label: 'HOT LOADS',      desc: '+20% DAMAGE',           cost: 160, kind: 'damage',      value: 0.20 },
     { id: 'FEEDING_FRENZY', label: 'FEEDING FRENZY', desc: 'STAY WEAK-PREY LONGER',  cost: 200, kind: 'scale_delay', value: 120 },
   ] as { id: string; label: string; desc: string; cost: number; kind: string; value: number }[],
-
-  // ===== GOLDEN STARS ECONOMY (Phase 1 foundation — cap-ready, NO values locked) =====
-  // Finite campaign currency (school-approval motif). Cap is intentionally null
-  // (uncapped) in Phase 1 per the deferral list; the award path already clamps
-  // to this value so a real cap can be dropped in later with zero refactor.
-  GOLDEN_STAR_CAP: null as number | null,
-  // Flat baseline star granted just for completing a mission/run (participation).
-  STAR_MISSION_BASELINE: 1,
-  // Performance stars = round(computeStarAward / this divisor) so run stats add a
-  // modest, tunable bonus on top of the baseline (value NOT final).
-  STAR_PERFORMANCE_DIVISOR: 40,
 
   // ===== DEPLOY MAP ECONOMY — Warbonds & Boss Meter (values NOT final) =====
   // Boss Meter capacity: fills across completed missions, then unlocks the boss.
@@ -4149,7 +4130,6 @@ export const WEAPON_MODS: WeaponMod[] = [
     slot: 'MALICE',
     statChanges: {},
     requiredRuns: 0,
-    starCost: 0,
     tier: 'STANDARD',
   },
   {
@@ -4159,7 +4139,6 @@ export const WEAPON_MODS: WeaponMod[] = [
     slot: 'MALICE',
     statChanges: { MALICE_SPEED_MULT: 1.20, MALICE_DAMAGE_MULT: 0.90 },
     requiredRuns: 0,
-    starCost: 0,
     tier: 'STANDARD',
   },
   {
@@ -4169,7 +4148,6 @@ export const WEAPON_MODS: WeaponMod[] = [
     slot: 'MALICE',
     statChanges: { MALICE_DAMAGE_MULT: 1.25, MALICE_COOLDOWN_MULT: 1.15 },
     requiredRuns: 3,
-    starCost: 150,
     tier: 'ADVANCED',
   },
   {
@@ -4179,7 +4157,6 @@ export const WEAPON_MODS: WeaponMod[] = [
     slot: 'MALICE',
     statChanges: { MALICE_COOLDOWN_MULT: 0.80, MALICE_DAMAGE_MULT: 0.85 },
     requiredRuns: 5,
-    starCost: 200,
     tier: 'ADVANCED',
   },
   {
@@ -4189,7 +4166,6 @@ export const WEAPON_MODS: WeaponMod[] = [
     slot: 'MALICE',
     statChanges: { MALICE_DAMAGE_MULT: 1.45, MALICE_COOLDOWN_MULT: 1.20 },
     requiredRuns: 0,
-    starCost: 350,
     tier: 'ELITE',
   },
   {
@@ -4199,7 +4175,6 @@ export const WEAPON_MODS: WeaponMod[] = [
     slot: 'MALICE',
     statChanges: { MALICE_COOLDOWN_MULT: 0.65, MALICE_SPEED_MULT: 1.15, MALICE_DAMAGE_MULT: 0.80 },
     requiredRuns: 0,
-    starCost: 400,
     tier: 'ELITE',
   },
   // ---- HELLSTORM (Shotgun) ----
@@ -4210,7 +4185,6 @@ export const WEAPON_MODS: WeaponMod[] = [
     slot: 'HELLSTORM',
     statChanges: {},
     requiredRuns: 0,
-    starCost: 0,
     tier: 'STANDARD',
   },
   {
@@ -4220,7 +4194,6 @@ export const WEAPON_MODS: WeaponMod[] = [
     slot: 'HELLSTORM',
     statChanges: { HELLSTORM_SPREAD_MULT: 0.60, HELLSTORM_DAMAGE_MULT: 1.30 },
     requiredRuns: 0,
-    starCost: 0,
     tier: 'STANDARD',
   },
   {
@@ -4230,7 +4203,6 @@ export const WEAPON_MODS: WeaponMod[] = [
     slot: 'HELLSTORM',
     statChanges: { HELLSTORM_SPREAD_MULT: 1.35, HELLSTORM_PELLETS_ADD: 2, HELLSTORM_DAMAGE_MULT: 0.80 },
     requiredRuns: 3,
-    starCost: 150,
     tier: 'ADVANCED',
   },
   {
@@ -4240,7 +4212,6 @@ export const WEAPON_MODS: WeaponMod[] = [
     slot: 'HELLSTORM',
     statChanges: { HELLSTORM_DAMAGE_MULT: 1.40, HELLSTORM_AMMO_ADD: -1 },
     requiredRuns: 5,
-    starCost: 200,
     tier: 'ADVANCED',
   },
   {
@@ -4250,7 +4221,6 @@ export const WEAPON_MODS: WeaponMod[] = [
     slot: 'HELLSTORM',
     statChanges: { HELLSTORM_PELLETS_ADD: 3, HELLSTORM_SPREAD_MULT: 1.25, HELLSTORM_DAMAGE_MULT: 1.10, HELLSTORM_AMMO_ADD: -2 },
     requiredRuns: 0,
-    starCost: 350,
     tier: 'ELITE',
   },
   {
@@ -4260,7 +4230,6 @@ export const WEAPON_MODS: WeaponMod[] = [
     slot: 'HELLSTORM',
     statChanges: { HELLSTORM_SPREAD_MULT: 0.45, HELLSTORM_DAMAGE_MULT: 1.55, HELLSTORM_AMMO_ADD: -1 },
     requiredRuns: 0,
-    starCost: 400,
     tier: 'ELITE',
   },
 ];
@@ -4351,13 +4320,13 @@ export const SIGIL_DEFS: SigilDef[] = [
     description: 'Endure scarce spoils. Earn richer forever.',
     icon: '👑',
     color: '#FFD600',
-    metric: 'score',
+    metric: 'pitScore',
     baseTarget: 8000,
     targetGrowth: 1.6,
     penalty: { key: 'scoreMult', base: 0.40, perLevel: 0.05, dir: 'down' },
-    penaltyLabel: 'Run Score',
+    penaltyLabel: 'Pit Score',
     boon: { key: 'scoreMult', perLevel: 0.05, dir: 'up' },
-    boonLabel: 'Permanent Score',
+    boonLabel: 'Pit Score',
     milestones: [
       { level: 3, reward: { id: 'BADGE_GOLDKING', name: 'Gold King', type: 'BADGE' } },
       { level: 10, reward: { id: 'BADGE_HOARDLORD', name: 'Hoard Lord', type: 'BADGE' } },
@@ -4830,7 +4799,7 @@ export interface RigMods {
     overdriveSpeedMult: number;
     overdriveDurationSec: number;
   } | null;
-  /** REVENANT (NG+ reward chassis) — "you ate the apex, now you are one."
+  /** REVENANT reward chassis — "you ate the apex, now you are one."
    *  Innate lifesteal on every kill + Overdrive extends on kills. Reuses the
    *  universal [Q] Overdrive. Null on every other chassis. */
   revenant: {
@@ -5410,7 +5379,7 @@ export const RIG_IDENTITIES: Record<RigId, RigIdentity> = {
   REVENANT: {
     id: 'REVENANT',
     name: 'REVENANT',
-    role: 'NG+ APEX / LIFESTEAL / PREDATION',
+    role: 'APEX / LIFESTEAL / PREDATION',
     classTag: 'APEX',
     specialty: 'Lifesteal predation — kills heal and extend Overdrive',
     stats: { hull: 3, speed: 4, firepower: 5, utility: 4 },

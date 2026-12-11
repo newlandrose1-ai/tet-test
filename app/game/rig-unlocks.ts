@@ -2,9 +2,16 @@
 import { RIG_UNLOCKS, BASE_RIGS, PAID_BUNDLE_RIG_IDS, RigId } from './asset-config';
 import type { PlayerProfile } from './types';
 
+export function isPlaytestRigUnlockEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_PLAYTEST_UNLOCK_PAID_RIGS === 'true';
+}
+
 export function isRigUnlocked(profile: PlayerProfile | null | undefined, id: string): boolean {
-  // Both premium tanks are granted by one Play non-consumable bundle only.
-  if ((PAID_BUNDLE_RIG_IDS as readonly string[]).includes(id)) return profile?.paidRigBundleOwned === true;
+  // The workflow may opt the debug APK into these two rigs for mechanics
+  // playtesting; the override never mutates the Google Play entitlement mirror.
+  if ((PAID_BUNDLE_RIG_IDS as readonly string[]).includes(id)) {
+    return isPlaytestRigUnlockEnabled() || profile?.paidRigBundleOwned === true;
+  }
   if ((BASE_RIGS as string[]).includes(id)) return true;
   if (!RIG_UNLOCKS[id as RigId]) return true;
   return !!profile?.unlockedRigs?.includes(id);

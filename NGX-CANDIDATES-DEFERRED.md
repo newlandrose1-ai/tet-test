@@ -60,6 +60,16 @@
 - Gadget cooldown is reduced by 15%.
 - Lifesteal fraction, eligible damage sources and enemies, stacking rules, and UI/visual/audio treatment remain open for later design and balance.
 
+### Ember
+- Damage from all sources is increased by 10%.
+- Health is reduced by 10%.
+- Further implementation details and interactions remain open for later design and balance.
+
+### Vortex
+- Dash distance is reduced by 20%.
+- Dash cooldown is reduced by 30%.
+- Further implementation details and interactions remain open for later design and balance.
+
 ## Premium Visual Accents
 
 - Subtle premium-gloss treatment using border glow and restrained screen-juice accents.

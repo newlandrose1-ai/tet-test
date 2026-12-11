@@ -7,7 +7,7 @@ import { MOBILE_NEAR_FOV_SPAN, mobileFovZoom, getMobilePrefs, cycleMobileControl
 
 import {
   Player, Enemy, Bullet, Particle, ScreenShake, HitstopState,
-  GameState, WeaponType, EnemyType, GameStats, Vec2,
+  GameState, WeaponType, EnemyType, Vec2,
   DamageNumber, KillNotification, Wave, WaveEnemy,
   DamageType, MaterialType, DestructionPattern, DestructibleWall, ClutterProp, ClutterType,
   ScrapPickup, InfState, InfiltratorDecoy, SmokeField, AiState, Awareness, JenState,
@@ -45,7 +45,7 @@ import { OnslaughtSystem, ONSLAUGHT, PIT_WALLS, type PupHost, type PupFoe } from
 import { PitBossSystem, PIT_BOSS, type BossHost } from './pit-boss';
 import { PitFanSystem } from './pit-fans';
 import { PitBumperSystem } from './pit-bumpers';
-import { isRigUnlocked, isRigListed, rigRequirementText, evaluateRigUnlocks } from './rig-unlocks';
+import { isRigUnlocked, isRigListed, rigRequirementText, evaluateRigUnlocks, isPlaytestRigUnlockEnabled } from './rig-unlocks';
 import { PitPortalSystem, PIT_PORTALS } from './pit-portals';
 import { VOID_WELL } from './void-well-config';
 import { computeForgeLayout } from './forge-layout';
@@ -62,7 +62,8 @@ import { Renderer } from './renderer';
 import { AudioManager } from './audio-manager';
 import { googlePlayBundlePurchase } from './google-play-bundle-purchase';
 import { WaveManager } from './wave-manager';
-import { loadProfile, saveProfile, recordRunCompletion, accumulateMetrics, completeSigil, getSigilLevel, getSigilProgress, setSigilProgress, computeStarAward, awardStars, isPowerWeaponUnlocked, unlockPowerWeapon, setPowerWeaponLoadout, setBiteDoctrine, setGadget, setRig, awardWarbonds, addBossMeter, markBossDefeated, recordBossKill, setCannonTuning, unlockCannonTier, unlockShotgunAmmo, setShotgunAmmo, unlockAttachment, setEquippedSigil, setNgPlus, computeSkillPointAward, awardSkillPoints, investSkill, cycleOrdnanceModifier, bankSkirmishRun, investApexSpec, recordEquipmentUse, computeOperatorXpAward, awardOperatorXp, getPredatorRank } from './player-profile';
+import { loadProfile, saveProfile, recordRunCompletion, accumulateMetrics, completeSigil, getSigilLevel, getSigilProgress, setSigilProgress, isPowerWeaponUnlocked, unlockPowerWeapon, setPowerWeaponLoadout, setBiteDoctrine, setGadget, setRig, awardWarbonds, addBossMeter, markBossDefeated, recordBossKill, setCannonTuning, unlockCannonTier, unlockShotgunAmmo, setShotgunAmmo, unlockAttachment, setEquippedSigil, computeSkillPointAward, awardSkillPoints, investSkill, cycleOrdnanceModifier, bankSkirmishRun, investApexSpec, recordEquipmentUse, recordPlaytime, recordOrdnanceKill } from './player-profile';
+import { claimRunFinalization, settleUniqueEnemyKill } from './profile-progression';
 import { installSandboxHarness, SandboxHarness, RigTag } from './sandbox-harness';
 import { WorldTopology, ZoneDef, CouncilInstance, generateCouncils } from './skirmish';
 import { QualityLevel, QUALITY_PRESETS, QUALITY_ORDER, loadQuality, saveQuality } from './quality-settings';
@@ -1017,11 +1018,9 @@ export class GameEngine {
   private _gameOverVictory: boolean = false;
   private _gameOverBossVictory: boolean = false;
   private _gameOverEnterTime: number = 0; // JUICE — perf clock (s) when the results screen was entered; drives the reveal cascade
-  private _profileRunProgress: {
-    beforeLevel: number; beforeProgress: number; afterLevel: number; afterProgress: number;
-    xpAwarded: number; kills: number;
-  } | null = null;
-  private _gameOverRankCuePlayed = false;
+  private _runFinalization = { finalized: true };
+  private _runUniqueKillIds = new Set<number>();
+  private _activePlaytimeSinceSave = 0;
   private _takeABiteEnterTime: number = 0; // JUICE — perf clock (s) when the TAKE A BITE landing was entered; drives the title slam-in
   // FIRST-DEPLOYMENT COMBAT PRIMER — one-time control-doctrine overlay shown on
   // the player's very first live run. Additive UI only; never pauses combat.
@@ -1068,8 +1067,6 @@ export class GameEngine {
   /** True once the hull has taken damage in the CURRENT level/mission. Reset at
    *  each level start; a clean clear unlocks the DEATH BLOSSOM chassis. */
   private runTookDamage: boolean = false;
-  /** Golden Stars awarded for the most recent run (shown on the game-over screen). */
-  private lastStarAward: number = 0;
   /** Skill points awarded for the most recent run (shown on the game-over screen). */
   private lastSkillPointAward: number = 0;
   /** Hover index for the SKILLS screen (skill-tree upgrade cards). */
@@ -1106,9 +1103,6 @@ export class GameEngine {
   audio: AudioManager;
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
-
-  // Callback for score submission
-  onGameOver: ((stats: GameStats) => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -1791,7 +1785,7 @@ export class GameEngine {
     const ownershipChanged = this.playerProfile.paidRigBundleOwned !== owned;
     if (!ownershipChanged && (owned || !equippedPaidRig)) return;
     this.playerProfile = { ...this.playerProfile, paidRigBundleOwned: owned };
-    if (!owned && equippedPaidRig) {
+    if (!owned && equippedPaidRig && !isPlaytestRigUnlockEnabled()) {
       this.playerProfile = setRig(this.playerProfile, null);
       saveProfile(this.playerProfile);
       if (this.rigSelectId === 'SARGE' || this.rigSelectId === 'MASTODON') this.rigSelectId = null;
@@ -2235,6 +2229,10 @@ export class GameEngine {
     // Real-frame delta, captured before any time-scaling. CHOMP beats + cooldown run on
     // wall-clock so the execution always plays as a ~1s cinematic regardless of world slow.
     this.realDt = dt;
+    if (this.gameState === GameState.PLAYING || this.gameState === GameState.WAVE_INTRO
+      || this.gameState === GameState.WAVE_CLEAR || this.gameState === GameState.THRONE_RECLAIMED) {
+      this.tickActiveProfilePlaytime(this.realDt);
+    }
 
     // PHASE 18 — CHOMP drives its own deliberate, heavy time dilation and overrides dash slow-mo.
     if (this.chompActive) {
@@ -3383,7 +3381,6 @@ export class GameEngine {
       } else if (fs.wizardStep === 3) {
         const sl = computeSigilLayout(content, portrait);
         for (let i = 0; i < sl.sigilCards.length; i++) if (hit(sl.sigilCards[i])) { fs.hoverIndex = 900 + i; break; }
-        if (fs.hoverIndex < 0 && hit(sl.ngToggle)) fs.hoverIndex = 910;
       } else if (fs.wizardStep === 4) {
         const dl = computeDeployLayout(content, portrait);
         if (hit(dl.deployBtn)) fs.hoverIndex = 950;
@@ -3510,15 +3507,6 @@ export class GameEngine {
             fs.confirmTimer = 0.5;
             this.audio.playWeaponSwap();
             this.addKillNotification(next ? `${sig.name} SET — T${tier}` : `${sig.name} REMOVED`, sig.color);
-          }
-        } else if (hi === 910) {
-          {
-            const next = !prof.ngPlusActive;
-            this.playerProfile = setNgPlus(this.playerProfile, next);
-            saveProfile(this.playerProfile);
-            fs.confirmTimer = 0.5;
-            this.audio.playWeaponSwap();
-            this.addKillNotification(next ? 'NG+ ENGAGED' : 'NG+ DISENGAGED', '#B26CFF');
           }
         }
       }
@@ -4428,6 +4416,7 @@ export class GameEngine {
     this.seenArchetypes.clear();
     this.bonusEnemyIds.clear();
     this.enemiesKilled = 0;
+    this.beginProfileRun();
     this.wavesCleared = 0;
     this.lastEnemyZoom = 1.0;
     this.lastEnemyActive = false;
@@ -5416,6 +5405,7 @@ export class GameEngine {
     this.bonusEnemyIds.clear();
     this.bulletSmokeTimers.clear();
     this.enemiesKilled = 0;
+    this.beginProfileRun();
     this.wavesCleared = 0;
     this.deflectLockoutTimer = 0;
     this.deflectFlashTimer = 0;
@@ -5595,6 +5585,7 @@ export class GameEngine {
     this.bonusEnemyIds.clear();
     this.bulletSmokeTimers.clear();
     this.enemiesKilled = 0;
+    this.beginProfileRun();
     this.wavesCleared = 0;
     this.deflectLockoutTimer = 0;
     this.deflectFlashTimer = 0;
@@ -5735,6 +5726,7 @@ export class GameEngine {
     this.bonusEnemyIds.clear();
     this.bulletSmokeTimers.clear();
     this.enemiesKilled = 0;
+    this.beginProfileRun();
     this.wavesCleared = 0;
     this.deflectLockoutTimer = 0;
     this.deflectFlashTimer = 0;
@@ -5990,6 +5982,7 @@ export class GameEngine {
     this.bonusEnemyIds.clear();
     this.bulletSmokeTimers.clear();
     this.enemiesKilled = 0;
+    this.beginProfileRun();
     this.wavesCleared = 0;
     this.deflectLockoutTimer = 0;
     this.deflectFlashTimer = 0;
@@ -6106,7 +6099,7 @@ export class GameEngine {
       if (council.aliveEnemyIds.size === 0 && council.totalSpawned > 0) {
         council.state = 'CLEARED';
         this.skirmishThreat += GC.SKIRM_COUNCIL_CLEAR_BONUS_THREAT;
-        p.score += GC.SKIRM_COUNCIL_CLEAR_BONUS_SCORE;
+        this.addPitScore(GC.SKIRM_COUNCIL_CLEAR_BONUS_SCORE);
         this.addKillNotification(`☠ COUNCIL SHATTERED — ${council.def.name}  +${GC.SKIRM_COUNCIL_CLEAR_BONUS_SCORE}`, '#FFD700');
         this.spawnParticlesAt(council.def.x, council.def.y, 'WAVE_CLEAR');
         this.triggerShake(10, 0.35);
@@ -6449,12 +6442,7 @@ export class GameEngine {
       if (wave) {
         this.difficultyMult = wave.difficultyMult;
       }
-      // NG+ (PROPOSED): +35% enemies per wave on top of the difficulty profile.
-      this.waveManager.startWave(
-        this.playerProfile.ngPlusActive && this.diffProfile
-          ? { ...this.diffProfile, spawnCountMult: (this.diffProfile.spawnCountMult ?? 1) * 1.35 }
-          : this.diffProfile
-      );
+      this.waveManager.startWave(this.diffProfile);
       // Beast decision first so the tornado roll can respect a beast debut.
       if (this.skirmishMode) {
         this.rollSkirmishBeast();
@@ -6784,7 +6772,7 @@ export class GameEngine {
           }
           this.telemetry('bastion_defeated', { clearTime, fortressBuster: clearTime <= GC.BASTION_FORTRESS_BUSTER_TIME });
           this._bastionSpawnTime = null;
-          // Boss hierarchy: record the kill (kill count, NG+ tracking, sigil tiers).
+          // Boss hierarchy: record the kill (kill count and sigil tiers).
           this.playerProfile = recordBossKill(this.playerProfile, 'BASTION');
           this.notifySigilDrop('BASTION');
           saveProfile(this.playerProfile);
@@ -6793,18 +6781,16 @@ export class GameEngine {
         if (this._umbraSpawnTime !== null) {
           const clearTime = this.gameTime - this._umbraSpawnTime;
           const umbraPayout = this.diffScore(GC.UMBRA_SCORE);
-          this.player.score += umbraPayout;
+          this.addPitScore(umbraPayout);
           this.addKillNotification('☠ UMBRA FALLS', '#E8B23A');
           this.addKillNotification('APEX PREDATOR BROKEN +' + umbraPayout, '#FFD700');
           this.telemetry('umbra_defeated', { clearTime });
           this._umbraSpawnTime = null;
-          // Boss hierarchy: record the kill (kill count, NG+ tracking, sigil tiers).
+          // Boss hierarchy: record the kill (kill count and sigil tiers).
           const umbraKillsBefore = (this.playerProfile.bossProgress.killCount?.['UMBRA'] || 0);
           this.playerProfile = recordBossKill(this.playerProfile, 'UMBRA');
           this.notifySigilDrop('UMBRA');
-          if (umbraKillsBefore === 0) {
-            this.addKillNotification('★ NG+ UNLOCKED — replay for tier-3 sigils', '#B26CFF');
-          } else if (umbraKillsBefore === 1) {
+          if (umbraKillsBefore === 1) {
             this.addKillNotification('✦ REVENANT RIG UNLOCKED — the Tank Eater is yours', '#B26CFF');
           }
           saveProfile(this.playerProfile);
@@ -6813,7 +6799,7 @@ export class GameEngine {
         if (this._molochSpawnTime !== null) {
           const clearTime = this.gameTime - this._molochSpawnTime;
           const molochPayout = this.diffScore(GC.MOLOCH_SCORE);
-          this.player.score += molochPayout;
+          this.addPitScore(molochPayout);
           const firstKill = this.playerProfile.expansionBossDefeated !== true;
           this.addKillNotification('☲ MOLOCH — THE FOURFOLD MAW — IS UNMADE', '#FF6A1A');
           this.addKillNotification('THE SEAL IS SPENT +' + molochPayout, '#FFD23F');
@@ -6846,7 +6832,7 @@ export class GameEngine {
         this.addKillNotification('☠ THE TRIAD WIPED', '#7FD1FF');
         // Squad payout — awarded once for wiping all three members.
         const triadPayout = this.diffScore(GC.TRIAD_SCORE);
-        this.player.score += triadPayout;
+        this.addPitScore(triadPayout);
         this.addKillNotification('GANK SQUAD BROKEN +' + triadPayout, '#FFD700');
         if (this._triadSpawnTime !== null) {
           const clearTime = this.gameTime - this._triadSpawnTime;
@@ -6854,7 +6840,7 @@ export class GameEngine {
           this.telemetry('triad_defeated', { clearTime });
           this._triadSpawnTime = null;
         }
-        // Boss hierarchy: record the kill (kill count, NG+ tracking, sigil tiers).
+        // Boss hierarchy: record the kill (kill count and sigil tiers).
         this.playerProfile = recordBossKill(this.playerProfile, 'TRIAD');
         this.notifySigilDrop('TRIAD');
         saveProfile(this.playerProfile);
@@ -6871,7 +6857,7 @@ export class GameEngine {
       this.wavesCleared++;
       const wave = this.waveManager.getCurrentWave();
       const bonusScore = this.diffScore(wave?.bonusScore ?? 0);
-      this.player.score += bonusScore;
+      this.addPitScore(bonusScore);
 
       this.addKillNotification(`WAVE ${wave?.number ?? 0} CLEAR! +${bonusScore}`, '#FFD700');
       this.spawnParticlesAt(this.player.x, this.player.y, 'WAVE_CLEAR');
@@ -7821,7 +7807,7 @@ export class GameEngine {
         e.hellforgeBurnTickTimer += GC.HELLFORGE_Q_BURN_TICK_RATE;
       }
     } else {
-      this.applyEnemyDamage(e, e.burnDps * dt);
+      this.applyEnemyDamage(e, e.burnDps * dt, e.burnOrdnanceType ?? null);
     }
     // Periodic fire VFX
     if (Math.random() < dt / GC.BURN_PARTICLE_INTERVAL) {
@@ -7844,6 +7830,7 @@ export class GameEngine {
           o.burnDps = e.burnDps * GC.BURN_SPREAD_DPS_MULT;
           o.burnTimer = e.burnTimer * GC.BURN_SPREAD_DURATION_MULT;
           o.burnSpreadUsed = true;  // spread fire does NOT chain further
+          o.burnOrdnanceType = e.burnOrdnanceType ?? null;
           this.spawnParticlesAt(o.x, o.y, 'ENEMY_HIT');
         }
       }
@@ -7859,6 +7846,7 @@ export class GameEngine {
     if (e.burnTimer <= 0) {
       e.burning = false;
       e.burnDps = 0;
+      e.burnOrdnanceType = null;
       e.hellforgeBurnTickTimer = undefined;
     }
   }
@@ -8121,7 +8109,7 @@ export class GameEngine {
       if (distSq < devourR * devourR) {
         if (fireCrack) {
           // Hull-piercing devour: bonus score, extra gore + screen kick.
-          p.score += this.diffScore(Math.round(GC.SCORE_BASE_KILL * GC.FIRE_CHARGE_MULTIPLIER));
+          this.addPitScore(this.diffScore(Math.round(GC.SCORE_BASE_KILL * GC.FIRE_CHARGE_MULTIPLIER)));
           if (!arclightOverclockDash) {
             this.triggerShake(13, 0.28);
             this.spawnChunkParticles(e.x, e.y, 'GORE_CHUNKS');
@@ -8329,6 +8317,8 @@ export class GameEngine {
   private devourEnemy(enemy: Enemy, arclightOverclockDash = false) {
     // Final invariant: no player-side bite/finisher can consume a boss above 7% HP.
     if (this.isBossEnemy(enemy) && !this.isBossExecutionReady(enemy)) return;
+    enemy.lastDamageOrdnance = null;
+    if (!this.claimUniqueEnemyKill(enemy)) return;
     const p = this.player;
     // ===== AMBUSH check (Intimate Predator) =====
     // Capture awareness BEFORE the kill. Devouring prey that never saw you
@@ -8410,7 +8400,7 @@ export class GameEngine {
     // Score (difficulty scaled) — ambush kills pay a predation multiplier.
     const ambushMult = ambushElite ? GC.AMBUSH_ELITE_SCORE_MULT : (wasAmbush ? GC.AMBUSH_SCORE_MULT : 1);
     const devourScore = Math.round(this.diffScore(GC.SCORE_DEVOUR_MULTIPLIER * p.chainCount) * ambushMult);
-    p.score += devourScore;
+    this.addPitScore(devourScore);
 
     // Kill notification
     if (wasAmbush) {
@@ -8562,7 +8552,7 @@ export class GameEngine {
 
     // Infiltrator devour — high-value elite payoff (layered on top of devour score)
     if (enemy.type === EnemyType.INFILTRATOR) {
-      p.score += this.diffScore(GC.INFILTRATOR_SCORE);
+      this.addPitScore(this.diffScore(GC.INFILTRATOR_SCORE));
       if (!arclightOverclockDash) {
         this.spawnParticlesAt(enemy.x, enemy.y, 'INFILTRATOR_DEATH');
         this.audio.playInfiltratorDeath();
@@ -8574,7 +8564,7 @@ export class GameEngine {
 
     // Jennifer devour — apex-tier payoff, massive score + chain boost
     if (enemy.type === EnemyType.JENNIFER) {
-      p.score += this.diffScore(GC.JENNIFER_SCORE);
+      this.addPitScore(this.diffScore(GC.JENNIFER_SCORE));
       if (!arclightOverclockDash) {
         this.spawnParticlesAt(enemy.x, enemy.y, 'JENNIFER_DEATH');
         this.audio.playJenniferDeath();
@@ -9009,6 +8999,8 @@ export class GameEngine {
       }
 
       // ROADKILL the victim
+      other.lastDamageOrdnance = null;
+      if (!this.claimUniqueEnemyKill(other)) continue;
       other.hp = 0;
       other.alive = false;
       this.latchKills++;
@@ -9020,7 +9012,7 @@ export class GameEngine {
 
       // Score
       const killScore = this.diffScore(GC.LATCH_COLLISION_SCORE * (1 + this.latchKills * 0.2));
-      p.score += killScore;
+      this.addPitScore(killScore);
       this.addKillNotification(`ROADKILL +${killScore}`, '#FF6600');
 
       // Chain credit
@@ -14829,7 +14821,6 @@ export class GameEngine {
   private firePowerWeapon() {
     const p = this.player;
     if (!this.hasUnlimitedAmmo()) p.powerAmmo--;
-    this.playerProfile = recordEquipmentUse(this.playerProfile, 'ordnance', p.equippedPowerWeapon);
     switch (p.equippedPowerWeapon) {
       case PowerWeaponType.FLECHETTE:
         this.fireFlechette();
@@ -14904,6 +14895,7 @@ export class GameEngine {
         hitEnemies: new Set(),
         damageType: DamageType.KINETIC,
         hitWallIds: new Set(),
+        powerWeaponType: PowerWeaponType.FLECHETTE,
       });
     };
 
@@ -14973,6 +14965,7 @@ export class GameEngine {
       damage: GC.CALAMITY_DAMAGE,
       blastRadius: GC.CALAMITY_BLAST_RADIUS * (alt ? 0.8 : 1),
       variant: 'CALAMITY',
+      powerWeaponType: PowerWeaponType.CALAMITY,
     });
     this.audio.playPowerShot();
     this.audio.playOrdnanceCalamity();
@@ -15017,6 +15010,7 @@ export class GameEngine {
       blastRadius: GC.AMBER_COLLAPSE_RADIUS * (alt ? 1.15 : 1),
       pullRadius: GC.AMBER_PULL_RADIUS,
       spin: 0,
+      powerWeaponType: PowerWeaponType.AMBER,
     });
     this.audio.playPowerShot();
     this.audio.playOrdnanceAmber();
@@ -15062,6 +15056,7 @@ export class GameEngine {
       spin: 0,
       strikeInterval: alt ? GC.STORM_STRIKE_INTERVAL * 0.5 : undefined,
       strikeDmgMult: alt ? 1.6 : undefined,
+      powerWeaponType: PowerWeaponType.STORM_CORE,
     });
     this.audio.playPowerShot();
     this.audio.playOrdnanceStorm();
@@ -15102,6 +15097,7 @@ export class GameEngine {
           armTimer: GC.WARHEAD_ARM_TIME,
           damage: GC.WARHEAD_DAMAGE * 0.5,
           blastRadius: GC.WARHEAD_BLAST_RADIUS * 0.7,
+          powerWeaponType: PowerWeaponType.MICRO_WARHEAD,
         });
       }
     } else {
@@ -15117,6 +15113,7 @@ export class GameEngine {
         armTimer: GC.WARHEAD_ARM_TIME,
         damage: GC.WARHEAD_DAMAGE,
         blastRadius: GC.WARHEAD_BLAST_RADIUS,
+        powerWeaponType: PowerWeaponType.MICRO_WARHEAD,
       });
     }
     this.audio.playPowerShot();
@@ -15179,6 +15176,7 @@ export class GameEngine {
         damage: dmg, radius: 3, fromPlayer: true, alive: true, isArtilleryShot: false,
         pierceCount: pierce, maxPierce: pierce, hitEnemies: new Set(), damageType: DamageType.KINETIC, hitWallIds: new Set(),
         isChaingunRound: true,
+        powerWeaponType: PowerWeaponType.CHAINGUN,
       });
       p.recoilX = -Math.cos(p.angle) * GC.CHAINGUN_RECOIL;
       p.recoilY = -Math.sin(p.angle) * GC.CHAINGUN_RECOIL;
@@ -15210,6 +15208,7 @@ export class GameEngine {
           targetId: nearestId, turnRate: GC.RAILSPIKE_TURN_RATE,
           pierceCount: GC.RAILSPIKE_ALT_PIERCE,
           hitIds: new Set<number>(),
+          powerWeaponType: PowerWeaponType.RAILSPIKE,
         });
       }
     } else {
@@ -15222,6 +15221,7 @@ export class GameEngine {
         damage: baseDmg, targetId: nearestId,
         turnRate: GC.RAILSPIKE_TURN_RATE, pierceCount: GC.RAILSPIKE_PIERCE,
         hitIds: new Set<number>(),
+        powerWeaponType: PowerWeaponType.RAILSPIKE,
       });
     }
     p.recoilX = -Math.cos(p.angle) * GC.RAILSPIKE_RECOIL;
@@ -15273,7 +15273,7 @@ export class GameEngine {
         const dist = Math.hypot(e.x - s.x, e.y - s.y);
         if (dist < e.radius + s.radius) {
           s.hitIds.add(e.id);
-          this.applyEnemyDamage(e, s.damage);
+          this.applyEnemyDamage(e, s.damage, s.powerWeaponType ?? null);
           if (e.hp <= 0 && e.alive) this.creditEnemyKill(e);
           s.pierceCount--;
           if (s.pierceCount < 0) { s.alive = false; break; }
@@ -15396,14 +15396,14 @@ export class GameEngine {
 
       // Range-out auto-detonation
       if (w.life <= 0) {
-        this.explodeWarhead(w.x, w.y, w.damage, w.blastRadius, w.variant ?? 'MICRO');
+        this.explodeWarhead(w.x, w.y, w.damage, w.blastRadius, w.variant ?? 'MICRO', w.powerWeaponType ?? null);
         w.alive = false;
         continue;
       }
 
       // Out-of-bounds — detonate at the edge
       if (w.x < 0 || w.x > this.worldW || w.y < 0 || w.y > this.worldH) {
-        this.explodeWarhead(w.x, w.y, w.damage, w.blastRadius, w.variant ?? 'MICRO');
+        this.explodeWarhead(w.x, w.y, w.damage, w.blastRadius, w.variant ?? 'MICRO', w.powerWeaponType ?? null);
         w.alive = false;
         continue;
       }
@@ -15427,7 +15427,7 @@ export class GameEngine {
         }
       }
       if (hit) {
-        this.explodeWarhead(w.x, w.y, w.damage, w.blastRadius, w.variant ?? 'MICRO');
+        this.explodeWarhead(w.x, w.y, w.damage, w.blastRadius, w.variant ?? 'MICRO', w.powerWeaponType ?? null);
         w.alive = false;
       }
     }
@@ -15446,6 +15446,7 @@ export class GameEngine {
     damage: number = GC.WARHEAD_DAMAGE,
     radius: number = GC.WARHEAD_BLAST_RADIUS,
     variant: 'MICRO' | 'CALAMITY' | 'AMBER' = 'MICRO',
+    ordnanceType: PowerWeaponType | null = null,
   ) {
     const isSun = variant === 'CALAMITY' || variant === 'AMBER';
     // VFX + juice
@@ -15466,7 +15467,7 @@ export class GameEngine {
       const dy = e.y - y;
       const dist = Math.sqrt(dx * dx + dy * dy);
       if (dist > radius + e.radius) continue;
-      this.applyEnemyDamage(e, damage);
+      this.applyEnemyDamage(e, damage, ordnanceType);
       e.hitFlashTimer = GC.HIT_FLASH_DURATION;
       this.spawnDamageNumber(e.x, e.y - e.radius, damage, true, false);
       // CALAMITY scorches survivors
@@ -15475,6 +15476,7 @@ export class GameEngine {
         e.burnDps = GC.BURN_DPS;
         e.burnTimer = GC.BURN_DURATION;
         e.burnSpreadUsed = false;
+        e.burnOrdnanceType = ordnanceType;
       }
       if (e.hp <= 0) {
         this.creditEnemyKill(e);
@@ -15579,7 +15581,7 @@ export class GameEngine {
 
         // Closeness-scaled DoT — silent (no per-frame damage numbers).
         const dot = GC.AMBER_DOT_DPS * (0.35 + closeness) * dt;
-        this.applyEnemyDamage(e, dot);
+        this.applyEnemyDamage(e, dot, s.powerWeaponType ?? null);
         if (Math.random() < 0.25) e.hitFlashTimer = GC.HIT_FLASH_DURATION;
         // Swirling accretion motes drawn toward the core
         if (Math.random() < 0.2) this.spawnParticlesAt(e.x, e.y, 'WARHEAD_TRAIL');
@@ -15647,7 +15649,7 @@ export class GameEngine {
       s.life -= dt;
       s.strikeTimer -= dt;
       if (s.strikeTimer <= 0) {
-        this.strikeChainLightning(s.x, s.y, s.strikeDmgMult ?? 1);
+        this.strikeChainLightning(s.x, s.y, s.strikeDmgMult ?? 1, s.powerWeaponType ?? null);
         s.strikeTimer = s.strikeInterval ?? GC.STORM_STRIKE_INTERVAL;
       }
       if (Math.random() < 0.4) this.spawnParticlesAt(s.x, s.y, 'MALICE_MUZZLE');
@@ -15664,7 +15666,7 @@ export class GameEngine {
    *  nearest enemy within STORM_RADIUS, then leaps through up to STORM_CHAIN_MAX
    *  nearby enemies (damage falls off per jump), stunning and flashing each.
    *  Records a LightningArc poly-chain for the renderer. */
-  private strikeChainLightning(nx: number, ny: number, dmgMult: number = 1) {
+  private strikeChainLightning(nx: number, ny: number, dmgMult: number = 1, ordnanceType: PowerWeaponType | null = null) {
     const hit = new Set<number>();
     const nodePts: { x: number; y: number }[] = [{ x: nx, y: ny }];
 
@@ -15685,7 +15687,7 @@ export class GameEngine {
       const e = current;
       hit.add(e.id);
       nodePts.push({ x: e.x, y: e.y });
-      this.applyEnemyDamage(e, dmg);
+      this.applyEnemyDamage(e, dmg, ordnanceType);
       e.hitFlashTimer = GC.HIT_FLASH_DURATION;
       if (e.type !== EnemyType.JENNIFER) {
         e.stunTimer = Math.max(e.stunTimer, GC.STORM_STUN);
@@ -15752,7 +15754,7 @@ export class GameEngine {
       const dx = e.x - x, dy = e.y - y;
       const dist = Math.sqrt(dx * dx + dy * dy);
       if (dist > radius + e.radius) continue;
-      this.applyEnemyDamage(e, damage);
+      this.applyEnemyDamage(e, damage, s.powerWeaponType ?? null);
       e.hitFlashTimer = GC.HIT_FLASH_DURATION;
       if (e.type !== EnemyType.JENNIFER) {
         e.stunTimer = Math.max(e.stunTimer, GC.STORM_FINAL_STUN);
@@ -15806,7 +15808,7 @@ export class GameEngine {
       const dx = e.x - x, dy = e.y - y;
       const dist = Math.sqrt(dx * dx + dy * dy);
       if (dist > radius + e.radius) continue;
-      this.applyEnemyDamage(e, damage);
+      this.applyEnemyDamage(e, damage, s.powerWeaponType ?? null);
       e.hitFlashTimer = GC.HIT_FLASH_DURATION;
       this.spawnDamageNumber(e.x, e.y - e.radius, damage, true, false);
       if (e.hp <= 0) this.creditEnemyKill(e);
@@ -15833,6 +15835,7 @@ export class GameEngine {
    *  bullet-death scoring so warhead kills feed score, kill-feed, threat,
    *  aggression payoff, gore, and the ordnance drop roll). */
   private creditEnemyKill(e: Enemy) {
+    if (!this.claimUniqueEnemyKill(e)) return;
     // RED RIG — kills feed the EXECUTION VOLLEY meter.
     this.hellforgeCharge(GC.VOLLEY_CHARGE_PER_KILL);
     // Ambush check before we clear the enemy — killing prey that never engaged.
@@ -15858,14 +15861,14 @@ export class GameEngine {
         ? GC.INFILTRATOR_SCORE
         : (this.player.bloodlustActive ? GC.SCORE_BLOODLUST_KILL : GC.SCORE_BASE_KILL)
     ) * ambushMult);
-    this.player.score += killScore;
+    this.addPitScore(killScore);
     // REVENANT predation — lifesteal + Overdrive extension on ranged/AoE kills too.
     this.applyRevenantKill();
     if (wasAmbush) {
       this.addKillNotification(ambushElite ? '💀 ELITE AMBUSH!' : '💀 AMBUSH!', '#FFD700');
     }
     if (e.type === EnemyType.JENNIFER) {
-      this.player.score += this.diffScore(GC.JENNIFER_SCORE);
+      this.addPitScore(this.diffScore(GC.JENNIFER_SCORE));
     }
 
     // Kill-hitstop — light frame-freeze so every kill has crunch. Fodder is
@@ -17832,7 +17835,7 @@ export class GameEngine {
     const n = this.blastChain;
     if (n === 3 || n === 5 || n === 8 || n === 12) {
       const bonus = this.diffScore(GC.CHAIN_REACTION_SCORE * n);
-      this.player.score += bonus;
+      this.addPitScore(bonus);
       this.addKillNotification(`💥 CHAIN REACTION ×${n}  +${bonus}`, '#FF9A3C');
       this.triggerHitstop(0.05);
     }
@@ -19392,6 +19395,8 @@ export class GameEngine {
     const inf = e.inf!;
     // Deny the meal, then convert the stolen resource into renewed duel pressure.
     // Waiting does not make the problem disappear — it makes the mirror stronger.
+    target.lastDamageOrdnance = null;
+    if (!this.claimUniqueEnemyKill(target)) return;
     target.alive = false;
     target.hp = 0;
     // This enemy-owned lethal path bypasses shared kill credit; never let it erase a seal key.
@@ -19956,7 +19961,7 @@ export class GameEngine {
           }
 
           const hpBeforeHit = e.hp;
-          this.applyEnemyDamage(e, dealt);
+          this.applyEnemyDamage(e, dealt, b.powerWeaponType ?? null);
           // SLICE L1 — read-only: armour/shield swallowed most of the round = deflect.
           const deflected = e.hp > 0 && dealt > 0 && (hpBeforeHit - e.hp) < dealt * 0.5;
           this.hellforgeCharge(GC.VOLLEY_CHARGE_PER_HIT);
@@ -20034,6 +20039,7 @@ export class GameEngine {
             e.burnDps = GC.BURN_DPS;
             e.burnTimer = GC.BURN_DURATION;
             e.burnSpreadUsed = false;
+            e.burnOrdnanceType = b.powerWeaponType ?? null;
           }
 
           // Damage number (crit flagged for the bigger red pop)
@@ -20047,6 +20053,7 @@ export class GameEngine {
           this._recentDamageDealt = Math.min(1, this._recentDamageDealt + 0.12); // Build 1: intensity spike on hit
 
           if (e.hp <= 0) {
+            if (!this.claimUniqueEnemyKill(e)) continue;
             e.alive = false;
             // Normal cannon/shotgun kills bypass creditEnemyKill; keep seal drops consistent.
             this.maybeAwardKeyFragment(e);
@@ -20062,7 +20069,7 @@ export class GameEngine {
                 ? GC.INFILTRATOR_SCORE
                 : (this.player.bloodlustActive ? GC.SCORE_BLOODLUST_KILL : GC.SCORE_BASE_KILL)
             );
-            this.player.score += killScore;
+            this.addPitScore(killScore);
 
             // Audio + notification per type (death VFX = juiceDeath)
             let typeName = 'FODDER';
@@ -20089,7 +20096,7 @@ export class GameEngine {
               killColor = '#FF2222';
               this.audio.playJenniferDeath();
               this.triggerShake(14, 0.35);
-              this.player.score += this.diffScore(GC.JENNIFER_SCORE);
+              this.addPitScore(this.diffScore(GC.JENNIFER_SCORE));
             }
 
             if (e.type !== EnemyType.BRUTE && e.type !== EnemyType.WRAITH) {
@@ -21031,6 +21038,8 @@ export class GameEngine {
         this.spawnParticlesAt(e.x, e.y, 'ENEMY_HIT');
         this.addKillNotification('💀 DEVOURED', '#E8B23A');
         // Kill the boss — boss victory handler (L4071) fires next frame
+        e.lastDamageOrdnance = null;
+        this.claimUniqueEnemyKill(e);
         e.hp = 0;
         e.alive = false;
         return;
@@ -21797,7 +21806,7 @@ export class GameEngine {
     if (c.hp <= 0) {
       c.alive = false;
       const ccx = c.x + c.width / 2, ccy = c.y + c.height / 2;
-      this.player.score += this.diffScore(GC.CLUTTER_SCORE_BONUS);
+      this.addPitScore(this.diffScore(GC.CLUTTER_SCORE_BONUS));
       if (c.clutterType === 'BARREL') {
         // Explosive barrels detonate in an area blast. Caught in another blast?
         // Its fuse cooks off a beat later — chains roll instead of popping at once.
@@ -22370,6 +22379,8 @@ export class GameEngine {
       }
 
       const chaff = e.type === EnemyType.FODDER || e.type === EnemyType.STINGER;
+      e.lastDamageOrdnance = null;
+      if (!this.claimUniqueEnemyKill(e)) continue;
       e.alive = false;
       this.maybeAwardKeyFragment(e);
       this.creditWaveKill(e.id);
@@ -22455,7 +22466,48 @@ export class GameEngine {
     this.addKillNotification(left > 0 ? `${left} SUPPER${left > 1 ? 'S' : ''} LEFT` : 'NO SUPPERS LEFT', '#8A8580');
   }
 
+  private beginProfileRun(): void {
+    this._runFinalization.finalized = false;
+    this._runUniqueKillIds.clear();
+    this._activePlaytimeSinceSave = 0;
+  }
+
+  private tickActiveProfilePlaytime(deltaSeconds: number): void {
+    if (this._runFinalization.finalized || !Number.isFinite(deltaSeconds) || deltaSeconds <= 0) return;
+    this.playerProfile = recordPlaytime(this.playerProfile, deltaSeconds);
+    this._activePlaytimeSinceSave += deltaSeconds;
+    if (this._activePlaytimeSinceSave >= 5) {
+      saveProfile(this.playerProfile);
+      this._activePlaytimeSinceSave = 0;
+    }
+  }
+
+  private flushActiveProfilePlaytime(): void {
+    if (this._activePlaytimeSinceSave > 0) saveProfile(this.playerProfile);
+    this._activePlaytimeSinceSave = 0;
+  }
+
+  /** Claim a kill before applying any one-time defeat, count, or reward effects. */
+  private claimUniqueEnemyKill(enemy: Enemy): boolean {
+    return settleUniqueEnemyKill(this._runUniqueKillIds, enemy.id, () => {
+      if (enemy.lastDamageOrdnance) {
+        this.playerProfile = recordOrdnanceKill(this.playerProfile, enemy.lastDamageOrdnance);
+      }
+    });
+  }
+
+  /** Gameplay score is reserved for The Pit; all non-Pit calls are intentionally no-ops. */
+  private addPitScore(amount: number): number {
+    if (!this.onslaughtMode || !Number.isFinite(amount)) return 0;
+    const next = Math.max(0, this.player.score + amount);
+    const applied = next - this.player.score;
+    this.player.score = next;
+    return applied;
+  }
+
   private finalizeDeath() {
+    if (!claimRunFinalization(this._runFinalization)) return;
+    this.flushActiveProfilePlaytime();
     if (this.duelActive) this.resolveDuel('player_death');
     this.campaignMissionActive = false;
     this.gameState = GameState.GAME_OVER;
@@ -22465,27 +22517,17 @@ export class GameEngine {
     this.audio.stopDynamicAudio();
     if (this._runVictory) { this.audio.playVictory(); } else { this.audio.playDeath(); }
 
-    const stats: GameStats = {
-      score: this.player.score,
-      maxChain: this.player.maxChainReached,
-      totalDevours: this.player.totalDevours,
-      timeSurvived: this.gameTime,
-      enemiesKilled: this.enemiesKilled,
-      wavesCleared: this.wavesCleared,
-      dashKills: this.runDashKills,
-      commanderName: this.playerProfile.commanderName,
-    };
 
     // --- Meta-progression: update profile ---
+    const pitScore = this.onslaughtMode ? Math.max(0, Math.floor(this.player.score)) : 0;
     const runMetrics: Record<string, number> = {
       dashKills: this.runDashKills,
       totalDevours: this.player.totalDevours,
       enemiesKilled: this.enemiesKilled,
       wavesCleared: this.wavesCleared,
-      score: this.player.score,
+      pitScore,
       timeSurvived: this.gameTime,
     };
-    const rankBefore = getPredatorRank(this.playerProfile);
     this.playerProfile = recordRunCompletion(this.playerProfile);
     if (this.playerProfile.equippedRig) {
       this.playerProfile = recordEquipmentUse(this.playerProfile, 'rigs', this.playerProfile.equippedRig);
@@ -22493,51 +22535,14 @@ export class GameEngine {
     this.playerProfile = accumulateMetrics(this.playerProfile, {
       dashKills: this.runDashKills,
       totalDevours: this.player.totalDevours,
-      enemiesKilled: this.enemiesKilled,
+      enemiesKilled: this._runUniqueKillIds.size,
       wavesCleared: this.wavesCleared,
-      score: this.player.score,
+      pitScore,
       timeSurvived: this.gameTime,
       shotgunKills: this.runShotgunKills,
     });
-    // Live-unlock already fired mid-run; flush cleared the run counter so the
-    // lifetime total is authoritative going forward.
+    // Live-unlock already fired mid-run; flush the run counter after recording it.
     this.runShotgunKills = 0;
-
-    // Operator progression is an independent prestige meter. Kills are the
-    // primary source; devours, dash kills, and cleared waves add light bonuses.
-    const operatorXpAward = computeOperatorXpAward({
-      enemiesKilled: this.enemiesKilled,
-      totalDevours: this.player.totalDevours,
-      dashKills: this.runDashKills,
-      wavesCleared: this.wavesCleared,
-    });
-    this.playerProfile = awardOperatorXp(this.playerProfile, operatorXpAward);
-    const rankAfter = getPredatorRank(this.playerProfile);
-    this._profileRunProgress = {
-      beforeLevel: rankBefore.level,
-      beforeProgress: rankBefore.progress,
-      afterLevel: rankAfter.level,
-      afterProgress: rankAfter.progress,
-      xpAwarded: operatorXpAward,
-      kills: this.enemiesKilled,
-    };
-    this._gameOverRankCuePlayed = false;
-
-    // --- GOLDEN STARS: finite campaign currency, earned from aggression ---
-    // Every completed mission grants a flat participation baseline; on top of
-    // that, devours, dash-kills, chain peaks, and waves cleared pay a modest
-    // performance bonus. Passive time survived pays nothing. Predation IS the
-    // economy. Values are tunable (GC.STAR_*) and NOT final for Phase 1.
-    const perfRaw = computeStarAward({
-      totalDevours: this.player.totalDevours,
-      dashKills: this.runDashKills,
-      maxChain: this.player.maxChainReached,
-      wavesCleared: this.wavesCleared,
-    });
-    const perfStars = Math.round(perfRaw / GC.STAR_PERFORMANCE_DIVISOR);
-    this.lastStarAward = GC.STAR_MISSION_BASELINE + perfStars;
-    this.playerProfile = awardStars(this.playerProfile, this.lastStarAward, GC.GOLDEN_STAR_CAP);
-    this.telemetry('stars_awarded', { baseline: GC.STAR_MISSION_BASELINE, performance: perfStars, total: this.lastStarAward, balance: this.playerProfile.goldenStars });
 
     // --- SKILL POINTS: profile progression currency (Phase 4) ---
     // Earned on every finished mission; deeper waves and a boss kill pay more.
@@ -22667,7 +22672,7 @@ export class GameEngine {
     if (this.sandbox) {
       this.sandbox.log({
         outcome: this._runVictory ? 'win' : 'death',
-        score: this.player.score,
+        score: pitScore,
         kills: this.enemiesKilled,
         maxChain: this.player.maxChainReached,
         wavesCleared: this.wavesCleared,
@@ -22684,9 +22689,6 @@ export class GameEngine {
     this.bossEnemyId = null;
     this.triadEnemyIds = [];
 
-    if (this.onGameOver) {
-      this.onGameOver(stats);
-    }
   }
 
   // Pause-overlay button geometry. MUST match Renderer.drawPauseOverlay().
@@ -23132,7 +23134,7 @@ export class GameEngine {
    * straight to HP exactly as before. Kept side-effect-light so every existing
    * `if (e.hp <= 0)` kill check downstream continues to work unchanged.
    */
-  private applyEnemyDamage(e: Enemy, dmg: number): void {
+  private applyEnemyDamage(e: Enemy, dmg: number, ordnanceType: PowerWeaponType | null = null): void {
     if (dmg <= 0) return;
     // THE SPOILS — outgoing-damage pacts (FERAL EDGE, GLUTTON'S GAMBIT).
     dmg *= this.runBoons.outDamageMult;
@@ -23202,10 +23204,13 @@ export class GameEngine {
       }
       // Armour shatters — remaining damage bleeds into the hull.
       e.bossArmor = 0;
-      e.hp -= (dmg - armor);
+      const hullDamage = dmg - armor;
+      e.hp -= hullDamage;
+      if (hullDamage > 0) e.lastDamageOrdnance = ordnanceType;
       return;
     }
     e.hp -= dmg;
+    if (dmg > 0) e.lastDamageOrdnance = ordnanceType;
     // UMBRA — prevent actual death during Phases 1/1b; chassis must survive to be revealed.
     // The transition to CHASSIS_REVEAL is handled in updateUmbra.
     if (e.type === EnemyType.UMBRA && e.umbra && e.hp <= 0 &&
@@ -23937,11 +23942,9 @@ export class GameEngine {
     };
     const hue = eliteHues[e.type];
     if (!hue) return;
-    // NG+ (PROPOSED): elite (harder/rarer) chance ×1.6, cap raised ×1.5.
-    const ng = this.playerProfile.ngPlusActive;
     const chance = Math.min(
-      GC.ELITE_CHANCE_MAX * (ng ? 1.5 : 1),
-      (GC.ELITE_BASE_CHANCE + Math.max(0, this.difficultyMult - 1) * GC.ELITE_CHANCE_PER_DIFF) * (ng ? 1.6 : 1)
+      GC.ELITE_CHANCE_MAX,
+      GC.ELITE_BASE_CHANCE + Math.max(0, this.difficultyMult - 1) * GC.ELITE_CHANCE_PER_DIFF,
     );
     if (Math.random() >= chance) return;
     e.elite = true;
@@ -23962,7 +23965,7 @@ export class GameEngine {
   private eliteKillPayout(e: Enemy, showEffects = true): void {
     if (!e || !e.elite) return;
     const bonus = Math.round(this.diffScore(GC.SCORE_BASE_KILL * (GC.ELITE_SCORE_MULT - 1)));
-    this.player.score += bonus;
+    this.addPitScore(bonus);
     for (let i = 0; i < GC.ELITE_SCRAP_BONUS; i++) this.spawnScrap(e.x, e.y);
     this.addKillNotification('✦ ELITE CRACKED +' + bonus, e.eliteHue ?? '#FFD700');
     if (showEffects) this.triggerShake(6, 0.22);
@@ -24052,7 +24055,7 @@ export class GameEngine {
     pocket.cleared = true;
     const pl = this.player;
     const gained = this.diffScore(pocket.rewardScore);
-    pl.score += gained;
+    this.addPitScore(gained);
     pl.hp = Math.min(pl.maxHp, pl.hp + pocket.rewardHeal);
     pl.hellstormAmmo = Math.min(pl.hellstormMaxAmmo, pl.hellstormAmmo + pocket.rewardAmmo);
     this.spawnParticlesAt(pocket.cx, pocket.cy, 'WAVE_CLEAR');
@@ -24983,6 +24986,7 @@ export class GameEngine {
   private dashPuffKill(e: Enemy) {
     const arclightOverclockDash = !!this.rigMods.arclight && this.overclockTimer > 0;
     if (arclightOverclockDash) this.addArclightDashDissolve(e);
+    e.lastDamageOrdnance = null;
     e.hp = 0;
     this._puffKill = true;
     this.creditEnemyKill(e);
@@ -26678,11 +26682,6 @@ export class GameEngine {
     // Game Over overlay
     if (this.gameState === GameState.GAME_OVER) {
       const gameOverElapsed = Math.max(0, performance.now() / 1000 - this._gameOverEnterTime);
-      if (this._profileRunProgress && this._profileRunProgress.afterLevel > this._profileRunProgress.beforeLevel
-        && gameOverElapsed >= 0.9 && !this._gameOverRankCuePlayed) {
-        this.audio.playUiSelect();
-        this._gameOverRankCuePlayed = true;
-      }
       const actionHint = this.skirmishMode
         ? 'R — RETRY · CLICK / ENTER — MENU'
         : (this.deployMissionActive || this.bossMissionActive)
@@ -26693,7 +26692,6 @@ export class GameEngine {
         this._gameOverBossVictory,
         actionHint,
         gameOverElapsed,
-        this._profileRunProgress ?? undefined,
       );
     }
 

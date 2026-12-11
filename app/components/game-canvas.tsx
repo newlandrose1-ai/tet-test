@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useCallback } from 'react';
 import { GameEngine } from '../game/game-engine';
-import type { GameStats } from '../game/types';
 import AdminUnlock from './admin-unlock';
 import MenuExit from './menu-exit';
 import StartGate from './start-gate';
@@ -10,29 +9,6 @@ import StartGate from './start-gate';
 export default function GameCanvas() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
-
-  const submitScore = useCallback(async (stats: GameStats) => {
-    // Static export (Operation Clean Room) has no server — skip the online board.
-    if (process.env.NEXT_PUBLIC_STATIC_EXPORT === '1') return;
-    try {
-      await fetch('/api/scores', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          // Player's chosen callsign from the PROFILE screen; falls back to
-          // KING only if they never picked one.
-          playerName: (stats?.commanderName && stats.commanderName.trim()) || 'KING',
-          score: stats?.score ?? 0,
-          maxChain: stats?.maxChain ?? 0,
-          devours: stats?.totalDevours ?? 0,
-          timeSurvived: stats?.timeSurvived ?? 0,
-          wavesCleared: stats?.wavesCleared ?? 0,
-        }),
-      });
-    } catch (err: any) {
-      console.error('Score submission failed:', err);
-    }
-  }, []);
 
   const bannerVisible = useCallback(() => !!engineRef.current?.isMainMenu, []);
   const toolbarCode = useCallback((code: string) => !!engineRef.current?.submitHiddenCode(code), []);
@@ -45,7 +21,6 @@ export default function GameCanvas() {
 
     const engine = new GameEngine(canvas);
     engineRef.current = engine;
-    engine.onGameOver = submitScore;
     let disposed = false;
     let billingTimeout: number | undefined;
     const billingReady = engine.initializeGooglePlayPurchases();
@@ -77,7 +52,7 @@ export default function GameCanvas() {
       window.removeEventListener('orientationchange', handleOrientation);
       engine?.destroy?.();
     };
-  }, [submitScore]);
+  }, []);
 
   return (
     <>

@@ -296,16 +296,13 @@ export interface BossProgress {
   everDefeated: Partial<Record<BossId, boolean>>;
   /** Resets on Meter reset — gates the per-cycle farm loop. */
   clearedThisCycle: Partial<Record<BossId, boolean>>;
-  /** Lifetime total defeats per boss — drives Sigil tier unlocks
-   *  (1st kill = Sigil T1, 2nd kill = Sigil T2). */
+  /** Lifetime defeats per boss — drives Sigil tiers (2nd kill = T2, 3rd = T3). */
   killCount?: Partial<Record<BossId, number>>;
-  /** Defeats achieved while NG+ was active — unlocks the Sigil final tier (T3). */
-  ngPlusKillCount?: Partial<Record<BossId, number>>;
 }
 
 // ===== BOSS SIGILS — powerful artifacts dropped by the 3 bosses =====
 // Distinct from the metric-grind SigilDef system below. Each boss drops one
-// artifact; a 2nd kill upgrades it (T2); a kill on NG+ maxes it (T3).
+// artifact; a 2nd lifetime kill upgrades it (T2), and a 3rd unlocks T3.
 export type BossSigilId = 'RESOLVE' | 'INTEGRITY' | 'CONVICTION';
 
 /** Which boss drops which sigil (BASTION→RESOLVE, TRIAD→INTEGRITY, UMBRA→CONVICTION). */
@@ -329,8 +326,7 @@ export interface BossSigilDef {
 export function sigilTier(id: BossSigilId, prog: BossProgress): number {
   const src = SIGIL_SOURCE[id];
   const kills = prog.killCount?.[src] ?? 0;
-  const ngKills = prog.ngPlusKillCount?.[src] ?? 0;
-  if (ngKills >= 1) return 3;
+  if (kills >= 3) return 3;
   if (kills >= 2) return 2;
   // Menu rework: every sigil is available from the start at T1; boss kills still raise the tier.
   return 1;
@@ -898,6 +894,7 @@ export interface Warhead {
   damage: number;        // blast damage
   blastRadius: number;
   variant?: 'MICRO' | 'CALAMITY' | 'AMBER'; // ordnance flavour — drives blast VFX + burn
+  powerWeaponType?: PowerWeaponType;
 }
 
 // AMBER — a collapsing black-hole singularity. Launches as a dark orb that
@@ -920,6 +917,7 @@ export interface Singularity {
   blastRadius: number;   // collapse radius
   pullRadius: number;    // gravitational reach while anchored
   spin: number;          // accretion-disk rotation accumulator (visual)
+  powerWeaponType?: PowerWeaponType;
 }
 
 // STORM CORE — a hurled electric core that anchors into a crackling STORM NODE.
@@ -944,6 +942,7 @@ export interface StormBolt {
   spin: number;          // core crackle accumulator (visual)
   strikeInterval?: number; // ALT (OVERLOAD) — override strike cadence (default GC.STORM_STRIKE_INTERVAL)
   strikeDmgMult?: number;  // ALT (OVERLOAD) — per-strike damage multiplier (default 1)
+  powerWeaponType?: PowerWeaponType;
 }
 
 // A single rendered lightning bolt — a poly-chain of world points the arc
@@ -988,6 +987,7 @@ export interface RailspikeProjectile {
   turnRate: number;        // radians/sec the spike can steer
   pierceCount: number;     // how many enemies it can pierce through
   hitIds: Set<number>;     // enemies already hit
+  powerWeaponType?: PowerWeaponType;
 }
 
 // SKIFF — deployable bullet-hose drone gadget. Hovers near where deployed,
@@ -1135,6 +1135,7 @@ export interface Enemy extends Entity {
   burnDps: number;               // damage per second while burning
   burnTimer: number;             // seconds of burn remaining
   burnSpreadUsed: boolean;       // true once fire has spread to neighbours (no recursive spread)
+  burnOrdnanceType?: PowerWeaponType | null; // source for ordnance-applied burning
   hellforgeBurnTickTimer?: number; // Hellforge Q: seconds until its next discrete burn tick
   // ===== PACK / SWARM (Pack pass) =====
   packId?: number;               // >0 = member of a spawn pack (shared with siblings); 0/undefined = loner
@@ -1175,6 +1176,7 @@ export interface Enemy extends Entity {
   prevX?: number;                // last-frame position, used to measure real movement
   prevY?: number;
   lastSupperPrey?: boolean;      // marked as a feed beacon during the LAST SUPPER window
+  lastDamageOrdnance?: PowerWeaponType | null; // ordnance that most recently damaged hull HP
 }
 
 /** DEATHBLOSSOM (secret UFO chassis) runtime state — magnetize "Drone Mode",
@@ -1206,6 +1208,7 @@ export interface Bullet {
   hitEnemies: Set<number>;
   damageType: DamageType;
   hitWallIds: Set<number>;
+  powerWeaponType?: PowerWeaponType; // set only by heavy-ordnance projectiles
   ricochet?: boolean;            // WRATH — true on a secondary round spawned by a Malice ricochet (won't chain again)
   incendiary?: boolean;          // WRATH — Hellstorm pellets in overdrive set targets alight
   hellforgeIncendiary?: boolean; // Hellforge Q — applies its direct-hit-only burn
@@ -1377,7 +1380,7 @@ export interface GameStats {
   dashKills?: number;
   /** Longest unbroken killstreak held during the run (killstreak announcer). */
   bestStreak?: number;
-  /** Player's chosen callsign, carried to the leaderboard submission. */
+  /** Player's chosen profile callsign. */
   commanderName?: string | null;
 }
 
@@ -1398,8 +1401,6 @@ export interface WeaponMod {
   statChanges: Record<string, number>;
   /** Minimum completed runs to unlock (0 = always available) — LEGACY, no longer gates */
   requiredRuns: number;
-  /** Golden Star cost to permanently unlock (0 = unlocked by default) */
-  starCost: number;
   /** Tier label for display */
   tier: 'STANDARD' | 'ADVANCED' | 'ELITE';
 }
@@ -1441,7 +1442,7 @@ export interface SigilDef {
 }
 
 /** Metrics that accumulate across runs for sigil objectives */
-export type SigilMetric = 'dashKills' | 'totalDevours' | 'enemiesKilled' | 'wavesCleared' | 'score' | 'timeSurvived' | 'shotgunKills';
+export type SigilMetric = 'dashKills' | 'totalDevours' | 'enemiesKilled' | 'wavesCleared' | 'pitScore' | 'timeSurvived' | 'shotgunKills';
 
 /** Per-sigil mastery state, persisted in the profile */
 export interface SigilLevelProgress {
@@ -1546,17 +1547,21 @@ export interface ThornState {
 }
 
 export interface PlayerProfile {
+  /** Save schema version; legacy saves are backed up before migration. */
+  schemaVersion: number;
   /** COMMANDER NAME — chosen once on first launch from a fixed selection of
    *  spelling variants (no free text entry). null until the player picks one. */
   commanderName: string | null;
   /** Total completed runs (wave 10+ cleared OR death after wave 1) */
   completedRuns: number;
-  /** Prestige level; independent of equipment unlocks. Levels cap at 50. */
+  /** Uncapped Level, derived from lifetime active gameplay time. */
   operatorLevel: number;
-  /** XP earned toward the next operator level (zero at the level-50 cap). */
-  operatorXp: number;
+  /** Lifetime active gameplay time in seconds; source of operatorLevel. */
+  lifetimePlaytimeSeconds: number;
   /** Actual deployed/activated equipment use, accumulated for profile favourites. */
   equipmentUsage: ProfileEquipmentUsage;
+  /** Per-ordnance enemy kills, used only to derive the favorite ordnance. */
+  ordnanceKills: Partial<Record<PowerWeaponType, number>>;
   /** Lifetime accumulated metrics for cross-run sigil objectives */
   lifetimeMetrics: Record<SigilMetric, number>;
   /** Per-sigil mastery levels & progress toward next level (keyed by sigil id) */
@@ -1569,16 +1574,9 @@ export interface PlayerProfile {
   selectedMods: Record<WeaponSlot, string | null>;
   /** Active title (reward id) */
   activeTitle: string | null;
-  /** GOLDEN STARS — finite campaign currency (school-approval motif). Earned
-   *  from missions + performance, spent in the Hangar. Cap-ready: the live
-   *  balance is bounded by GOLDEN_STAR_CAP (null = uncapped in Phase 1). */
-  goldenStars: number;
-  /** Lifetime Golden Stars ever earned (never spent-down) — economy tracking
-   *  + progress-to-cap readout for the Star Chart. */
-  goldenStarsEarnedTotal: number;
-  /** Weapon mod IDs permanently unlocked with Golden Stars */
+  /** Previously unlocked weapon mods; retained for save compatibility. */
   unlockedMods: string[];
-  /** HEAVY ORDNANCE variants permanently unlocked with Golden Stars.
+  /** HEAVY ORDNANCE variants permanently unlocked.
    *  MICRO_WARHEAD is the free starter (always present). Others are crafted
    *  in the Ordnance Workbench (Forge). */
   unlockedPowerWeapons: PowerWeaponType[];
@@ -1632,10 +1630,6 @@ export interface PlayerProfile {
   equippedShotgunAmmo: ShotgunAmmoId;
   /** Cannon attachments permanently unlocked with warbonds. */
   unlockedAttachments: string[];
-  /** NG+ available — true once UMBRA has been defeated at least once. */
-  ngPlusUnlocked: boolean;
-  /** NG+ currently engaged — kills while true count toward Sigil T3. */
-  ngPlusActive: boolean;
   /** COMBAT ASSIST — auto-cannon proximity fire. When true the main cannon
    *  auto-aims at and fires on the nearest enemy in range while the player is
    *  not manually aiming. Opt-in (default off); great for touch play. */
@@ -1694,7 +1688,6 @@ export interface PlayerProfile {
 export interface ProfileEquipmentUsage {
   rigs: Record<string, number>;
   gadgets: Record<string, number>;
-  ordnance: Record<string, number>;
 }
 
 // ===== SECOND COURSE — KEY FRAGMENTS (the SEAL) =====

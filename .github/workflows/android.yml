@@ -3,6 +3,12 @@
 name: Build Android
 on:
   workflow_dispatch:
+    inputs:
+      playtest_unlock_rigs:
+        description: "Temporarily unlock Sarge + Mastodon in the debug APK only (release AAB remains locked)"
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -19,13 +25,16 @@ jobs:
           distribution: temurin
           java-version: 21
 
-
-      - name: Install and build the game
+      - name: Install Android build dependencies
         run: |
           npm install --legacy-peer-deps
           npm install --legacy-peer-deps @capacitor/core @capacitor/android
           npm install --legacy-peer-deps -D @capacitor/cli
-          npm run build:android
+
+      - name: Build web assets for the test APK
+        env:
+          NEXT_PUBLIC_PLAYTEST_UNLOCK_PAID_RIGS: ${{ inputs.playtest_unlock_rigs }}
+        run: npm run build:android
 
       - name: Create Android project
         run: |
@@ -33,7 +42,7 @@ jobs:
           npx cap sync android
           python3 android-tweaks.py
           sed -i -E "s/minSdkVersion = [0-9]+/minSdkVersion = 24/" android/variables.gradle
-          sed -i -E "s/(targetSdkVersion|compileSdkVersion) = [0-9]+/\1 = 36/" android/variables.gradle
+          sed -i -E "s/(targetSdkVersion|compileSdkVersion) = [0-9]+/\\1 = 36/" android/variables.gradle
           echo "android.suppressUnsupportedCompileSdk=36" >> android/gradle.properties
           # Bump the version number on every run (Play needs it to go up each upload)
           F=$(ls android/app/build.gradle*)
@@ -43,12 +52,24 @@ jobs:
           echo "---- target SDK check ----"
           grep -rn "targetSdkVersion" android/variables.gradle || true
 
-      - name: Build test APK and release bundle
+      - name: Build test APK
         working-directory: android
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           chmod +x gradlew
-          ./gradlew assembleDebug bundleRelease
+          ./gradlew assembleDebug
+
+      - name: Rebuild locked web assets for the Play Store bundle
+        if: ${{ inputs.playtest_unlock_rigs == true }}
+        env:
+          NEXT_PUBLIC_PLAYTEST_UNLOCK_PAID_RIGS: "false"
+        run: |
+          npm run build:android
+          npx cap sync android
+
+      - name: Build release bundle
+        working-directory: android
+        run: ./gradlew bundleRelease
 
       - name: Sign the bundle with your upload key
         env:
@@ -60,7 +81,7 @@ jobs:
             echo "No keystore secret set - skipping signing. The test APK is still available."
             exit 0
           fi
-          [ -f upload.keystore ] || echo "$KEYSTORE_BASE64" | tr -d " \r\n" | base64 -d > upload.keystore
+          [ -f upload.keystore ] || echo "$KEYSTORE_BASE64" | tr -d " \\r\\n" | base64 -d > upload.keystore
           AAB=$(ls android/app/build/outputs/bundle/release/*.aab)
           jarsigner -keystore upload.keystore -storepass "$KEYSTORE_PASSWORD" "$AAB" "$KEY_ALIAS"
           cp "$AAB" tank-eat-tank-signed.aab

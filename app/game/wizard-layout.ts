@@ -5,7 +5,7 @@
  *   0 RIG      — chassis selection (folded in from the old Rig Selector)
  *   1 WEAPONS  — cannon tuning (arc/velocity/impact + attachment) & shotgun ammo
  *   2 ARSENAL  — ordnance + field gadgets + bite doctrine (teeth)
- *   3 SIGIL    — build overview + boss-sigil slot + NG+ toggle
+ *   3 SIGIL    — build overview + boss-sigil slot
  *   4 DEPLOY   — final review & launch
  *
  * BOTH the engine hit-tests (updateForge) and the renderer draw (drawForge)
@@ -245,11 +245,10 @@ export function computeArsenalLayout(content: Rect, portrait: boolean): ArsenalL
 
 export interface SigilLayout {
   sigilCards: Rect[];   // 3 boss sigils
-  ngToggle: Rect;       // NG+ engage toggle
   summary: Rect;        // build overview panel
 }
 
-/** SIGIL step — 3 sigil slot cards + NG+ toggle + build overview. */
+/** SIGIL step — 3 sigil slot cards + build overview. */
 export function computeSigilLayout(content: Rect, portrait: boolean): SigilLayout {
   const gap = Math.max(12, content.w * 0.014);
   if (portrait) {
@@ -257,20 +256,18 @@ export function computeSigilLayout(content: Rect, portrait: boolean): SigilLayou
     const cardW = (content.w - gap * 2) / 3;
     const sigilCards: Rect[] = [];
     for (let i = 0; i < 3; i++) sigilCards.push({ x: content.x + i * (cardW + gap), y: content.y, w: cardW, h: sigilRowH });
-    const toggleH = Math.max(44, content.h * 0.1);
-    const ngToggle: Rect = { x: content.x, y: content.y + sigilRowH + gap, w: content.w, h: toggleH };
-    const summary: Rect = { x: content.x, y: ngToggle.y + toggleH + gap, w: content.w, h: content.y + content.h - (ngToggle.y + toggleH + gap) };
-    return { sigilCards, ngToggle, summary };
+    const summaryY = content.y + sigilRowH + gap;
+    const summary: Rect = { x: content.x, y: summaryY, w: content.w, h: content.y + content.h - summaryY };
+    return { sigilCards, summary };
   }
-  // Landscape: left column = 3 sigil cards + NG toggle; right = summary.
+  // Landscape: left column = 3 sigil cards; right = summary.
   const leftW = content.w * 0.56;
   const cardW = (leftW - gap * 2) / 3;
-  const cardH = Math.min(content.h * 0.62, 230);
+  const cardH = Math.min(content.h * 0.78, 280);
   const sigilCards: Rect[] = [];
   for (let i = 0; i < 3; i++) sigilCards.push({ x: content.x + i * (cardW + gap), y: content.y, w: cardW, h: cardH });
-  const ngToggle: Rect = { x: content.x, y: content.y + cardH + gap, w: leftW, h: Math.max(52, content.h * 0.12) };
   const summary: Rect = { x: content.x + leftW + gap, y: content.y, w: content.w - leftW - gap, h: content.h };
-  return { sigilCards, ngToggle, summary };
+  return { sigilCards, summary };
 }
 
 export interface DeployLayout {

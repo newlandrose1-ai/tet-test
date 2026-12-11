@@ -1,2 +1,5 @@
 upload.keystore
 keystore.txt
+node_modules/
+.next/
+tsconfig.tsbuildinfo

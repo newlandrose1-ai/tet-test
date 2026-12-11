@@ -81,9 +81,9 @@ import {
   SKIRMISH_TIERS,
   apexSpecCost,
   RigMods,
-  BASE_RIGS,
 } from './asset-config';
-import { getPredatorRank, getFavoriteEquipment, operatorRankStage, isPowerWeaponUnlocked } from './player-profile';
+import { getFavoriteEquipment, isPowerWeaponUnlocked } from './player-profile';
+import { operatorProgressFromPlaytime } from './profile-progression';
 import { isRigUnlocked, isRigListed, rigRequirementText } from './rig-unlocks';
 /** Menu rework: warbond + skill-point payouts are hidden (economy removed from the UI). */
 const SHOW_LEGACY_ECON = false as boolean;
@@ -102,7 +102,7 @@ import { ApexTier, apexEnvelope, computeApexStampLayout } from './apex-stamps';
 import type { StickVisual } from './input-manager';
 import {
   Player, Enemy, Bullet, Particle, ScreenShake, WeaponType,
-  EnemyType, GameStats, DamageNumber, KillNotification, Wave,
+  EnemyType, DamageNumber, KillNotification, Wave,
   DestructibleWall, MaterialType, ScrapPickup, ForgeState, PlayerProfile,
   DifficultyLevel, NodeMapState, NodeType, AiState, Awareness, ClutterProp,
   CampaignDay, PinDef,
@@ -15734,52 +15734,6 @@ export class Renderer {
     c.restore();
   }
 
-  private drawRankEmblem(cx: number, cy: number, level: number, scale: number = 1, color: string = '#FFB703', pulse: number = 0) {
-    const c = this.ctx;
-    const lv = Math.max(1, Math.min(50, Math.floor(level)));
-    const chevrons = lv >= 15 ? 3 : lv >= 10 ? 2 : 1;
-    const bars = lv >= 45 ? 3 : lv >= 35 ? 2 : lv >= 25 ? 1 : 0;
-    c.save();
-    c.globalAlpha *= 0.72 + pulse * 0.28;
-    c.strokeStyle = color;
-    c.fillStyle = color;
-    c.lineWidth = Math.max(1, 1.7 * scale);
-    if (pulse > 0) { c.shadowColor = color; c.shadowBlur = 5 + pulse * 12; }
-    for (let i = 0; i < bars; i++) {
-      const by = cy - (20 - i * 5) * scale;
-      c.fillRect(cx - 10 * scale, by, 20 * scale, 2.5 * scale);
-    }
-    for (let i = 0; i < chevrons; i++) {
-      const yy = cy + (i - (chevrons - 1) / 2) * 8 * scale + (bars ? 4 * scale : 0);
-      c.beginPath();
-      c.moveTo(cx - 11 * scale, yy - 3 * scale);
-      c.lineTo(cx, yy + 5 * scale);
-      c.lineTo(cx + 11 * scale, yy - 3 * scale);
-      if (lv <= 4) {
-        c.stroke(); // Recruit insignia remains a single thin chevron.
-      } else {
-        c.lineTo(cx + 7.5 * scale, yy - 3 * scale);
-        c.lineTo(cx, yy + 1.5 * scale);
-        c.lineTo(cx - 7.5 * scale, yy - 3 * scale);
-        c.closePath();
-        c.fill();
-      }
-    }
-    if (lv >= 50) {
-      const sy = cy - 29 * scale;
-      c.beginPath();
-      for (let i = 0; i < 10; i++) {
-        const a = -Math.PI / 2 + i * Math.PI / 5;
-        const r = (i % 2 === 0 ? 5 : 2.2) * scale;
-        const x = cx + Math.cos(a) * r, y = sy + Math.sin(a) * r;
-        if (i === 0) c.moveTo(x, y); else c.lineTo(x, y);
-      }
-      c.closePath();
-      c.fill();
-    }
-    c.restore();
-  }
-
   private favoriteEquipmentName(profile: PlayerProfile, category: 'rigs' | 'gadgets' | 'ordnance'): string {
     const favorite = getFavoriteEquipment(profile, category);
     if (!favorite) return 'NO DATA';
@@ -15798,15 +15752,15 @@ export class Renderer {
     const F = FORGE_THEME;
     const GREEN = '#39ff8a';
     const AMBER = '#FFB703';
-    const rank = getPredatorRank(profile);
+    const progress = operatorProgressFromPlaytime(profile.lifetimePlaytimeSeconds);
     const pad = Math.max(portrait ? 12 : 20, pw * (portrait ? 0.035 : 0.06));
     const ix = px + pad;
     const innerW = pw - pad * 2;
     const compact = portrait || ph < 220;
     const levelY = py + (compact ? 42 : 65);
     const barY = py + (compact ? 50 : 83);
-    const xpY = py + (compact ? 63 : 101);
-    const statsY = py + (compact ? 83 : 143);
+    const timeY = py + (compact ? 63 : 101);
+    const killsY = py + (compact ? 83 : 143);
     const favHeaderY = compact ? Math.max(py + 99, py + ph - 37) : py + ph - 56;
     const favValueY = Math.min(py + ph - 8, favHeaderY + (compact ? 16 : 25));
 
@@ -15832,46 +15786,37 @@ export class Renderer {
       c.textAlign = 'left';
     }
 
-    this.drawRankEmblem(px + pw - pad - (compact ? 7 : 18), py + (compact ? 47 : 63), rank.level, compact ? 0.68 : 1, AMBER);
     c.fillStyle = '#FFFFFF';
     c.font = `800 ${compact ? Math.max(20, pw * 0.062) : Math.max(29, pw * 0.105)}px ${F.displayFont}`;
-    const levelLabel = `LV ${rank.level}`;
-    c.fillText(levelLabel, ix, levelY);
-    c.fillStyle = AMBER;
-    c.font = `800 ${compact ? 10 : 14}px ${F.displayFont}`;
-    c.fillText(rank.title, ix + c.measureText(levelLabel).width + (compact ? 8 : 12), levelY - 1);
+    c.fillText(`LV ${progress.level}`, ix, levelY);
 
     c.fillStyle = 'rgba(255,255,255,0.08)';
     this.roundRect(c, ix, barY, innerW, compact ? 6 : 9, 4); c.fill();
-    if (rank.progress > 0) {
+    if (progress.progress > 0) {
       const gradient = c.createLinearGradient(ix, 0, ix + innerW, 0);
       gradient.addColorStop(0, GREEN);
       gradient.addColorStop(1, AMBER);
       c.fillStyle = gradient;
-      this.roundRect(c, ix, barY, Math.max(compact ? 6 : 9, innerW * rank.progress), compact ? 6 : 9, 4); c.fill();
+      this.roundRect(c, ix, barY, Math.max(compact ? 6 : 9, innerW * progress.progress), compact ? 6 : 9, 4); c.fill();
     }
-    c.fillStyle = 'rgba(255,255,255,0.46)';
-    c.font = `600 ${compact ? 8 : 10}px ${F.displayFont}`;
-    c.fillText(rank.level >= 50 ? 'MAXIMUM RANK' : `${rank.curLevelXp} / ${rank.nextLevelXp} XP TO NEXT`, ix, xpY);
 
-    const claimedRigs = new Set([...BASE_RIGS, ...(profile.unlockedRigs ?? [])]).size;
-    const stats: Array<[string, string]> = [
-      ['RUNS', String(profile.completedRuns ?? 0)],
-      ['KILLS', String(profile.lifetimeMetrics?.enemiesKilled ?? 0)],
-      ['RIGS', `${claimedRigs}/${Object.keys(RIG_IDENTITIES).length}`],
-    ];
-    const cellW = innerW / stats.length;
-    for (let i = 0; i < stats.length; i++) {
-      const sx = ix + i * cellW;
-      c.fillStyle = '#FFFFFF';
-      c.font = `800 ${compact ? 13 : 21}px ${F.displayFont}`;
-      c.fillText(stats[i][1], sx, statsY);
-      c.fillStyle = 'rgba(57,255,138,0.55)';
-      c.font = `600 ${compact ? 7 : 9}px ${F.displayFont}`;
-      (c as any).letterSpacing = '1px';
-      c.fillText(stats[i][0], sx, statsY + (compact ? 10 : 14));
-      (c as any).letterSpacing = '0px';
-    }
+    const totalSeconds = Math.max(0, Math.floor(profile.lifetimePlaytimeSeconds));
+    const totalHours = Math.floor(totalSeconds / 3600);
+    const totalMinutes = Math.floor((totalSeconds % 3600) / 60);
+    const totalTime = totalHours > 0 ? `${totalHours}H ${totalMinutes}M` : `${totalMinutes}M`;
+    const nextMinutes = Math.max(0, Math.ceil((progress.secondsToNextLevel - progress.secondsIntoLevel) / 60));
+    c.fillStyle = 'rgba(255,255,255,0.52)';
+    c.font = `600 ${compact ? 7.5 : 10}px ${F.displayFont}`;
+    c.fillText(`ACTIVE ${totalTime}  ·  ${nextMinutes}M TO NEXT LEVEL`, ix, timeY);
+
+    c.fillStyle = '#FFFFFF';
+    c.font = `800 ${compact ? 13 : 21}px ${F.displayFont}`;
+    c.fillText(String(profile.lifetimeMetrics?.enemiesKilled ?? 0), ix, killsY);
+    c.fillStyle = 'rgba(57,255,138,0.55)';
+    c.font = `600 ${compact ? 7 : 9}px ${F.displayFont}`;
+    (c as any).letterSpacing = '1px';
+    c.fillText('LIFETIME KILLS', ix, killsY + (compact ? 10 : 14));
+    (c as any).letterSpacing = '0px';
 
     c.fillStyle = 'rgba(57,255,138,0.55)';
     c.font = `700 ${compact ? 7 : 9}px ${F.displayFont}`;
@@ -15879,8 +15824,9 @@ export class Renderer {
     c.fillText('FAVOURITES · DERIVED FROM USE', ix, favHeaderY);
     (c as any).letterSpacing = '0px';
     const favorites: Array<[string, 'rigs' | 'gadgets' | 'ordnance']> = [
-      ['RIG', 'rigs'], ['GADGET', 'gadgets'], ['ORDNANCE', 'ordnance'],
+      ['RIG', 'rigs'], ['ORDNANCE', 'ordnance'], ['GADGET', 'gadgets'],
     ];
+    const cellW = innerW / favorites.length;
     for (let i = 0; i < favorites.length; i++) {
       const fx = ix + i * cellW;
       c.fillStyle = 'rgba(255,255,255,0.42)';
@@ -17583,7 +17529,6 @@ export class Renderer {
     bossVictory: boolean,
     actionHint: string,
     revealT: number = 999,
-    progress?: { beforeLevel: number; beforeProgress: number; afterLevel: number; afterProgress: number; xpAwarded: number; kills: number },
   ) {
     const c = this.ctx;
     const w = this.canvas.width;
@@ -17608,117 +17553,15 @@ export class Renderer {
     c.fillStyle = victory ? '#FFD700' : '#DC2626';
     c.shadowColor = c.fillStyle;
     c.shadowBlur = 18;
-    c.fillText(title, w / 2, h / 2 - (progress ? 108 : 24));
+    c.fillText(title, w / 2, h / 2 - 24);
     c.restore();
-
-    if (progress) {
-      const panelW = Math.min(420, w - 36);
-      const panelH = 142;
-      const panelX = w / 2 - panelW / 2;
-      const panelY = h / 2 - 84;
-      const rankUpCount = Math.max(0, progress.afterLevel - progress.beforeLevel);
-      const anim = Math.max(0, Math.min(1, (revealT - 0.32) / 1.25));
-      const ease = anim * anim * (3 - 2 * anim);
-      let shownLevel = progress.beforeLevel;
-      let shownProgress = progress.beforeProgress;
-      if (rankUpCount === 0) {
-        shownLevel = progress.afterLevel;
-        shownProgress = progress.beforeProgress + (progress.afterProgress - progress.beforeProgress) * ease;
-      } else if (ease < 0.52) {
-        shownProgress = progress.beforeProgress + (1 - progress.beforeProgress) * (ease / 0.52);
-      } else {
-        shownLevel = progress.afterLevel;
-        shownProgress = progress.afterProgress * Math.min(1, (ease - 0.52) / 0.48);
-      }
-      if (shownLevel >= 50) shownProgress = 1;
-      const promoPulse = rankUpCount > 0 && ease >= 0.52 && ease < 0.95
-        ? (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(this.time * 16))) : 0;
-      const accent = victory ? '#39FF8A' : '#FFB703';
-
-      c.save();
-      c.globalAlpha *= alpha;
-      c.fillStyle = 'rgba(5,10,9,0.94)';
-      this.roundRect(c, panelX, panelY, panelW, panelH, 8); c.fill();
-      c.lineWidth = 1.5;
-      c.strokeStyle = rankUpCount > 0 && ease >= 0.52 ? '#FFB703' : 'rgba(255,255,255,0.22)';
-      this.roundRect(c, panelX, panelY, panelW, panelH, 8); c.stroke();
-      c.fillStyle = accent;
-      c.fillRect(panelX + 8, panelY + 12, 3, panelH - 24);
-      if (promoPulse > 0) {
-        c.globalAlpha *= promoPulse * 0.15;
-        c.fillStyle = '#FFB703';
-        this.roundRect(c, panelX + 2, panelY + 2, panelW - 4, panelH - 4, 7); c.fill();
-        c.globalAlpha = alpha;
-      }
-
-      this.drawRankEmblem(panelX + 48, panelY + 45, shownLevel, 0.9, '#FFB703', promoPulse);
-      if (promoPulse > 0) {
-        c.save();
-        c.globalCompositeOperation = 'lighter';
-        c.lineCap = 'round';
-        c.strokeStyle = '#FFD36A';
-        c.shadowColor = '#FFB703';
-        c.shadowBlur = 7;
-        for (let i = 0; i < 8; i++) {
-          const angle = i * Math.PI / 4 + this.time * 1.4;
-          const radius = 15 + (i % 2) * 2;
-          const length = 3 + 3 * (0.5 + 0.5 * Math.sin(this.time * 23 + i * 2.1));
-          c.globalAlpha = alpha * promoPulse * (0.45 + 0.55 * (0.5 + 0.5 * Math.sin(this.time * 19 + i)));
-          c.lineWidth = i % 2 === 0 ? 1.5 : 1;
-          c.beginPath();
-          c.moveTo(panelX + 48 + Math.cos(angle) * radius, panelY + 45 + Math.sin(angle) * radius);
-          c.lineTo(panelX + 48 + Math.cos(angle) * (radius + length), panelY + 45 + Math.sin(angle) * (radius + length));
-          c.stroke();
-        }
-        c.restore();
-      }
-      c.textAlign = 'left';
-      c.fillStyle = 'rgba(255,255,255,0.56)';
-      c.font = `700 10px ${UI_THEME.fontFamily}`;
-      c.fillText(`LEVEL ${shownLevel}`, panelX + 82, panelY + 31);
-      c.fillStyle = '#FFFFFF';
-      c.font = `800 21px ${UI_THEME.titleFont}`;
-      c.fillText(operatorRankStage(shownLevel), panelX + 82, panelY + 54);
-      c.fillStyle = 'rgba(255,255,255,0.74)';
-      c.font = `700 11px ${UI_THEME.fontFamily}`;
-      const xpLabel = shownLevel >= 50 ? 'MAXIMUM RANK' : `+${progress.xpAwarded} PROFILE XP  ·  ${progress.kills} KILLS`;
-      c.fillText(xpLabel, panelX + 24, panelY + 81);
-
-      const barX = panelX + 24, barY = panelY + 96, barW = panelW - 48, barH = 10;
-      c.fillStyle = 'rgba(255,255,255,0.1)';
-      this.roundRect(c, barX, barY, barW, barH, 5); c.fill();
-      if (shownProgress > 0) {
-        c.fillStyle = shownLevel >= 50 ? '#FFB703' : accent;
-        this.roundRect(c, barX, barY, Math.max(barH, barW * Math.min(1, shownProgress)), barH, 5); c.fill();
-      }
-      c.fillStyle = 'rgba(255,255,255,0.42)';
-      c.font = `600 9px ${UI_THEME.fontFamily}`;
-      const need = shownLevel >= 50 ? 'CAREER RANK COMPLETE' : `${Math.round(shownProgress * 100)}% TO NEXT RANK`;
-      c.fillText(need, barX, panelY + 121);
-      if (rankUpCount > 0 && ease >= 0.52) {
-        c.textAlign = 'right';
-        c.fillStyle = `rgba(255,183,3,${0.62 + promoPulse * 0.38})`;
-        c.font = `800 10px ${UI_THEME.fontFamily}`;
-        c.fillText(`PROMOTED · ${operatorRankStage(progress.afterLevel)}`, panelX + panelW - 22, panelY + 121);
-      }
-      c.restore();
-    }
 
     const pulse = 0.7 + Math.sin(this.time * 3) * 0.3;
     c.font = `bold 16px ${UI_THEME.fontFamily}`;
     c.textAlign = 'center';
     c.fillStyle = `rgba(255,255,255,${pulse})`;
-    c.fillText(actionHint, w / 2, h / 2 + (progress ? 108 : 42));
+    c.fillText(actionHint, w / 2, h / 2 + 42);
     if (fit < 1) c.restore();
-  }
-
-  private calculateRank(stats: GameStats) {
-    const aggressionScore = stats.totalDevours * stats.maxChain + stats.wavesCleared * 10;
-    if (aggressionScore >= 120) return { label: 'S — PRIMAL KING', color: '#FFD700' };
-    if (aggressionScore >= 90) return { label: 'A — ASCENDANT', color: '#C084FC' };
-    if (aggressionScore >= 60) return { label: 'B — WORTHY', color: '#60A5FA' };
-    if (aggressionScore >= 35) return { label: 'C — SURVIVOR', color: '#34D399' };
-    return { label: 'D — STRUGGLING', color: '#9CA3AF' };
   }
 
   private hexToRgb(hex: string): string {
@@ -18554,7 +18397,7 @@ export class Renderer {
     c.textBaseline = 'alphabetic';
   }
 
-  /** STEP 3 — SIGIL: boss-sigil slots + NG+ toggle + build overview. */
+  /** STEP 3 — SIGIL: boss-sigil slots and build overview. */
   private drawWizardSigil(c: CanvasRenderingContext2D, content: Rect, portrait: boolean, profile: PlayerProfile, forge: ForgeState, t: number) {
     const sl = computeSigilLayout(content, portrait);
     for (let i = 0; i < sl.sigilCards.length && i < BOSS_SIGILS.length; i++) {
@@ -18570,9 +18413,6 @@ export class Renderer {
         hovered: forge.hoverIndex === 900 + i, selected: equipped, locked,
       }, t);
     }
-    const ngActive = profile.ngPlusActive;
-    const ngLabel = ngActive ? '◉ NG+ ENGAGED — MORE ENEMIES, MORE ELITES' : '◎ NG+ OFF — MORE ENEMIES, MORE ELITES';
-    this.drawBlueprintButton(c, sl.ngToggle, ngLabel, ngActive, forge.hoverIndex === 910, t);
   }
 
   /** STEP 4 — DEPLOY: final review + launch. */
@@ -18607,7 +18447,6 @@ export class Renderer {
       ['GADGET', gad, B.greenHex],
       ['TEETH', teeth, B.greenHex],
       ['SIGIL', sig, profile.equippedSigil ? B.amber : B.textDim],
-      ['NG+', profile.ngPlusActive ? 'ENGAGED' : 'OFF', profile.ngPlusActive ? '#B26CFF' : B.textDim],
     ];
     const pad = Math.max(12, r.w * 0.05);
     const bodyY = r.y + Math.max(40, r.h * 0.14);

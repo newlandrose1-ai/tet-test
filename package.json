@@ -6,6 +6,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "test": "tsx --test app/game/*.test.ts",
     "build:android": "cross-env NEXT_OUTPUT_MODE=export NEXT_PUBLIC_STATIC_EXPORT=1 next build",
     "cap:sync": "npx cap sync android",
     "cap:open": "npx cap open android",
