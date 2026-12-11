@@ -2,6 +2,15 @@
 
 **Status:** Early planning notes only. NGX is at the start of design; this is not a final content list or final price assessment. No gameplay code changes are included here. Implementation remains deferred until the foundation gate is complete and Hamish has playtested it.
 
+## Foundation decisions locked before NGX
+
+Hamish approved these rules on 2026-12-12:
+
+- **Avarice stays Pit-only.** Its mastery uses `pitScore`, and its score multiplier affects Pit score only. Standard missions do not progress Avarice or show post-mission scores. The Pit's existing rules remain unchanged.
+- **Boss sigil tiers use lifetime boss defeats in standard play.** Tier 1 is available from the start, Tier 2 follows the second defeat of that sigil's boss, and Tier 3 follows the third. NG+ is not required. Migration preserves an already-earned Tier 3 sigil from an NG+ save.
+
+The Android workflow produced a test APK and a release AAB, but device gameplay and Google Play purchase/restore validation on a configured test track remain outstanding. NGX access and gameplay stay deferred until those checks and Hamish's playtest are complete.
+
 ## Shared design requirements
 
 - All NGX hazards, weather, enemies, UI accents, Sigils, and NGX ordnance listed below are intended for New Game Extra only.

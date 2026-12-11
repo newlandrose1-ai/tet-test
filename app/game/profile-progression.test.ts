@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { GadgetType, PowerWeaponType, sigilTier } from './types';
+import { SIGIL_DEFS } from './asset-config';
 import { isRigUnlocked } from './rig-unlocks';
 import {
   claimRunFinalization,
@@ -230,6 +231,27 @@ test('failed migration backup leaves the legacy save untouched until backup succ
   saveProfile(migrated);
   assert.equal(storage.getItem('hellshock_profile_backup_v1'), raw);
   assert.equal(JSON.parse(storage.getItem('hellshock_profile')!).schemaVersion, 3);
+});
+
+test('boss sigils reach Tier 3 after three lifetime defeats in standard play', () => {
+  const progress = (kills: number) => ({
+    everDefeated: {},
+    clearedThisCycle: {},
+    killCount: { BASTION: kills },
+  });
+
+  assert.equal(sigilTier('RESOLVE', progress(0)), 1);
+  assert.equal(sigilTier('RESOLVE', progress(1)), 1);
+  assert.equal(sigilTier('RESOLVE', progress(2)), 2);
+  assert.equal(sigilTier('RESOLVE', progress(3)), 3);
+});
+
+test('Avarice mastery remains tied to Pit-only score', () => {
+  const avarice = SIGIL_DEFS.find((def) => def.id === 'SIGIL_AVARICE');
+  assert.ok(avarice);
+  assert.equal(avarice.metric, 'pitScore');
+  assert.equal(avarice.penalty.key, 'scoreMult');
+  assert.equal(avarice.boon.key, 'scoreMult');
 });
 
 test('playtest override unlocks Sarge and Mastodon without granting bundle ownership', () => {
