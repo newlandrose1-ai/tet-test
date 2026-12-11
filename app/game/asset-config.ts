@@ -5969,7 +5969,7 @@ export const RIG_ORDER: RigId[] = ['BLUE', 'YELLOW', 'RED', 'PACKHUNTER', 'BEHEM
 //  progress: show "current / target" on rig select.
 export type RigStatKey =
   | 'totalKills' | 'primaryKills' | 'secondaryKills' | 'dashKills' | 'combatDeaths'
-  | 'pitBestScore' | 'pitBossDefeated' | 'skirmishBestTier' | 'playerLevel' | 'blackHoleDeaths'
+  | 'pitBestScore' | 'pitBossDefeated' | 'skirmishBestTier' | 'blackHoleDeaths'
   | 'maxTeethWin' | 'molochDefeated' | 'basilCode';
 export interface RigUnlockRule {
   stat: RigStatKey;
@@ -5990,7 +5990,7 @@ export const RIG_UNLOCKS: Partial<Record<RigId, RigUnlockRule>> = {
   DEATHBLOSSOM: { stat: 'combatDeaths',     target: 15,     label: 'FALL IN COMBAT 15 TIMES', progress: true },
   THORN:        { stat: 'maxTeethWin',      target: 4,      label: 'BEAT A MAX TEETH (x4) MISSION' },
   HYDRA:        { stat: 'molochDefeated',   target: 1,      label: 'DEFEAT MOLOCH' },
-  MONSOON:      { stat: 'playerLevel',      target: 20,     label: 'REACH LEVEL 20', progress: true },
+  MONSOON:      { stat: 'totalKills',       target: 750,    label: 'KILL 750 ENEMIES', progress: true },
   WULF:         { stat: 'pitBestScore',     target: 250000, label: 'SCORE 250,000 IN THE PIT', progress: true },
   FROST:        { stat: 'pitBestScore',     target: 500000, label: 'SCORE 500,000 IN THE PIT', progress: true },
   BASELINE:     { stat: 'pitBossDefeated',  target: 1,      label: 'DEFEAT THE PIT BOSS' },

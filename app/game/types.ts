@@ -1551,6 +1551,12 @@ export interface PlayerProfile {
   commanderName: string | null;
   /** Total completed runs (wave 10+ cleared OR death after wave 1) */
   completedRuns: number;
+  /** Prestige level; independent of equipment unlocks. Levels cap at 50. */
+  operatorLevel: number;
+  /** XP earned toward the next operator level (zero at the level-50 cap). */
+  operatorXp: number;
+  /** Actual deployed/activated equipment use, accumulated for profile favourites. */
+  equipmentUsage: ProfileEquipmentUsage;
   /** Lifetime accumulated metrics for cross-run sigil objectives */
   lifetimeMetrics: Record<SigilMetric, number>;
   /** Per-sigil mastery levels & progress toward next level (keyed by sigil id) */
@@ -1598,7 +1604,7 @@ export interface PlayerProfile {
   /** Rigs unlocked through RIG_UNLOCKS (asset-config). Base rigs are implicit, never listed. */
   unlockedRigs: string[];
   /** Persistent rig-unlock counters keyed by RigStatKey (totalKills, primaryKills, secondaryKills,
-   *  dashKills, combatDeaths, pitBestScore, pitBossDefeated, skirmishBestTier, playerLevel,
+   *  dashKills, combatDeaths, pitBestScore, pitBossDefeated, skirmishBestTier,
    *  blackHoleDeaths, maxTeethWin, molochDefeated, basilCode). */
   rigStats: Record<string, number>;
   /** WARBONDS — the operational mission currency (Deploy Map economy). Earned
@@ -1682,6 +1688,13 @@ export interface PlayerProfile {
   /** SLICE H — APEX SPEC ranks per spec id (asset-config APEX_SPECS), bought
    *  with Veteran XP. Skirmish-only effects. Missing key = 0. */
   apexSpecs: Record<string, number>;
+}
+
+/** Usage counters for derived operator favourites; equipped loadout alone is not usage. */
+export interface ProfileEquipmentUsage {
+  rigs: Record<string, number>;
+  gadgets: Record<string, number>;
+  ordnance: Record<string, number>;
 }
 
 // ===== SECOND COURSE — KEY FRAGMENTS (the SEAL) =====

@@ -62,7 +62,7 @@ import { Renderer } from './renderer';
 import { AudioManager } from './audio-manager';
 import { googlePlayBundlePurchase } from './google-play-bundle-purchase';
 import { WaveManager } from './wave-manager';
-import { loadProfile, saveProfile, recordRunCompletion, accumulateMetrics, completeSigil, getSigilLevel, getSigilProgress, setSigilProgress, computeStarAward, awardStars, isPowerWeaponUnlocked, unlockPowerWeapon, setPowerWeaponLoadout, setBiteDoctrine, setGadget, setRig, awardWarbonds, addBossMeter, markBossDefeated, recordBossKill, setCannonTuning, unlockCannonTier, unlockShotgunAmmo, setShotgunAmmo, unlockAttachment, setEquippedSigil, setNgPlus, computeSkillPointAward, awardSkillPoints, investSkill, cycleOrdnanceModifier, getPredatorRank, bankSkirmishRun, investApexSpec } from './player-profile';
+import { loadProfile, saveProfile, recordRunCompletion, accumulateMetrics, completeSigil, getSigilLevel, getSigilProgress, setSigilProgress, computeStarAward, awardStars, isPowerWeaponUnlocked, unlockPowerWeapon, setPowerWeaponLoadout, setBiteDoctrine, setGadget, setRig, awardWarbonds, addBossMeter, markBossDefeated, recordBossKill, setCannonTuning, unlockCannonTier, unlockShotgunAmmo, setShotgunAmmo, unlockAttachment, setEquippedSigil, setNgPlus, computeSkillPointAward, awardSkillPoints, investSkill, cycleOrdnanceModifier, bankSkirmishRun, investApexSpec, recordEquipmentUse, computeOperatorXpAward, awardOperatorXp, getPredatorRank } from './player-profile';
 import { installSandboxHarness, SandboxHarness, RigTag } from './sandbox-harness';
 import { WorldTopology, ZoneDef, CouncilInstance, generateCouncils } from './skirmish';
 import { QualityLevel, QUALITY_PRESETS, QUALITY_ORDER, loadQuality, saveQuality } from './quality-settings';
@@ -1017,6 +1017,11 @@ export class GameEngine {
   private _gameOverVictory: boolean = false;
   private _gameOverBossVictory: boolean = false;
   private _gameOverEnterTime: number = 0; // JUICE — perf clock (s) when the results screen was entered; drives the reveal cascade
+  private _profileRunProgress: {
+    beforeLevel: number; beforeProgress: number; afterLevel: number; afterProgress: number;
+    xpAwarded: number; kills: number;
+  } | null = null;
+  private _gameOverRankCuePlayed = false;
   private _takeABiteEnterTime: number = 0; // JUICE — perf clock (s) when the TAKE A BITE landing was entered; drives the title slam-in
   // FIRST-DEPLOYMENT COMBAT PRIMER — one-time control-doctrine overlay shown on
   // the player's very first live run. Additive UI only; never pauses combat.
@@ -1847,11 +1852,6 @@ export class GameEngine {
     this.bumpRigStat('basilCode', 1, 'max');
     this.blackUnlockFlash = 1.6;
     return true;
-  }
-
-  /** Player level (Predator Rank) feeds the MONSOON unlock. */
-  private syncPlayerLevelStat() {
-    this.bumpRigStat('playerLevel', getPredatorRank(this.playerProfile).level, 'max');
   }
 
   private rigSelectLayout() {
@@ -7246,6 +7246,7 @@ export class GameEngine {
         // If was drifting and released shift — trigger boost
         if (p.isDrifting && !inp.driftDown && p.driftBoostCharge > 0.15) {
           p.driftBoostActive = true;
+          this.playerProfile = recordEquipmentUse(this.playerProfile, 'gadgets', GadgetType.DRIFT);
           p.driftBoostTimer = GC.DRIFT_BOOST_DURATION;
           p.driftBoostSpeed = GC.DRIFT_BOOST_SPEED_MULT * p.driftBoostCharge * gadgetPwrMult;
           // Burst in the FACING direction (drift angle), not movement direction
@@ -7356,7 +7357,11 @@ export class GameEngine {
         // With dual-gadget, brace only engages when NOT drifting so SHIFT stays unambiguous.
         const wantBrace = inp.driftDown && !p.isStaggered && !p.isDrifting && !canDrift;
         if (wantBrace && (p.bulwarkActive ? p.bulwarkCharge > 0 : p.bulwarkCharge >= GC.BULWARK_MIN_ACTIVATE)) {
-          if (!p.bulwarkActive) { p.bulwarkActive = true; this.audio.playDashImpact(); }
+          if (!p.bulwarkActive) {
+            p.bulwarkActive = true;
+            this.playerProfile = recordEquipmentUse(this.playerProfile, 'gadgets', GadgetType.BULWARK);
+            this.audio.playDashImpact();
+          }
           // YELLOW rig: gadgetPowerMult>1 slows the drain, so the brace holds longer.
           p.bulwarkCharge = Math.max(0, p.bulwarkCharge - (GC.BULWARK_DRAIN_RATE / gadgetPwrMult) * dt);
           // Plant — bleed velocity to a near stop.
@@ -7398,6 +7403,7 @@ export class GameEngine {
               if (e.alive) e.sonarMark = Math.max(e.sonarMark ?? 0, gt.SONAR_REVEAL_SEC * gadgetPwrMult);
             }
             p.gadgetCooldown = gt.SONAR_COOLDOWN * gadgetCdMult;
+            this.playerProfile = recordEquipmentUse(this.playerProfile, 'gadgets', GadgetType.SONAR);
             this.audio.playSonarPing();
             this.addKillNotification('◎ SONAR PING', '#00E5D0');
           }
@@ -7410,6 +7416,7 @@ export class GameEngine {
             p.grappleTotal = gt.GRAPPLE_DURATION;
             p.angle = Math.atan2(p.grappleDirY, p.grappleDirX);
             p.gadgetCooldown = gt.GRAPPLE_COOLDOWN * gadgetCdMult;
+            this.playerProfile = recordEquipmentUse(this.playerProfile, 'gadgets', GadgetType.GRAPPLE);
             // ===== HARPOON RAYCAST (Gadget pass) =====
             // Find a real anchor point so the chain has something to bite into.
             const hit = this.castGrapple(p.x, p.y, p.grappleDirX, p.grappleDirY,
@@ -7453,6 +7460,7 @@ export class GameEngine {
           }
         } else if (equippedGadget === GadgetType.MAGLOCK) {
           if (inp.driftDown && !p.isStaggered) {
+            if (tapEdge) this.playerProfile = recordEquipmentUse(this.playerProfile, 'gadgets', GadgetType.MAGLOCK);
             p.maglockActive = true;
             p.maglockPulse = (p.maglockPulse + dt * 2) % 1;
             // Shove incoming enemy fire outward (scrap vacuum handled in updateScraps).
@@ -7482,6 +7490,7 @@ export class GameEngine {
               }
             }
             p.gadgetCooldown = gt.FLASHFRAG_COOLDOWN * gadgetCdMult;
+            this.playerProfile = recordEquipmentUse(this.playerProfile, 'gadgets', GadgetType.FLASHFRAG);
             this.spawnParticlesAt(p.x, p.y, 'EMP_SPARKS');
             this.triggerShake(7, 0.16);
             this.audio.playFlashfrag();
@@ -7500,6 +7509,7 @@ export class GameEngine {
               targetId: -1,
             });
             p.gadgetCooldown = gt.SKIFF_COOLDOWN * gadgetCdMult;
+            this.playerProfile = recordEquipmentUse(this.playerProfile, 'gadgets', GadgetType.SKIFF);
             this.addKillNotification('SKIFF — DEPLOYED', '#FF7744');
           }
         } else if (equippedGadget === GadgetType.WIRE_TRACK) {
@@ -7519,6 +7529,7 @@ export class GameEngine {
               radius: gt.WIRE_TRACK_RADIUS,
             });
             p.gadgetCooldown = gt.WIRE_TRACK_COOLDOWN * gadgetCdMult;
+            this.playerProfile = recordEquipmentUse(this.playerProfile, 'gadgets', GadgetType.WIRE_TRACK);
             this.addKillNotification('WIRE-TRACK — PLACED', '#66CCFF');
           }
         }
@@ -14818,6 +14829,7 @@ export class GameEngine {
   private firePowerWeapon() {
     const p = this.player;
     if (!this.hasUnlimitedAmmo()) p.powerAmmo--;
+    this.playerProfile = recordEquipmentUse(this.playerProfile, 'ordnance', p.equippedPowerWeapon);
     switch (p.equippedPowerWeapon) {
       case PowerWeaponType.FLECHETTE:
         this.fireFlechette();
@@ -22473,7 +22485,11 @@ export class GameEngine {
       score: this.player.score,
       timeSurvived: this.gameTime,
     };
+    const rankBefore = getPredatorRank(this.playerProfile);
     this.playerProfile = recordRunCompletion(this.playerProfile);
+    if (this.playerProfile.equippedRig) {
+      this.playerProfile = recordEquipmentUse(this.playerProfile, 'rigs', this.playerProfile.equippedRig);
+    }
     this.playerProfile = accumulateMetrics(this.playerProfile, {
       dashKills: this.runDashKills,
       totalDevours: this.player.totalDevours,
@@ -22486,6 +22502,26 @@ export class GameEngine {
     // Live-unlock already fired mid-run; flush cleared the run counter so the
     // lifetime total is authoritative going forward.
     this.runShotgunKills = 0;
+
+    // Operator progression is an independent prestige meter. Kills are the
+    // primary source; devours, dash kills, and cleared waves add light bonuses.
+    const operatorXpAward = computeOperatorXpAward({
+      enemiesKilled: this.enemiesKilled,
+      totalDevours: this.player.totalDevours,
+      dashKills: this.runDashKills,
+      wavesCleared: this.wavesCleared,
+    });
+    this.playerProfile = awardOperatorXp(this.playerProfile, operatorXpAward);
+    const rankAfter = getPredatorRank(this.playerProfile);
+    this._profileRunProgress = {
+      beforeLevel: rankBefore.level,
+      beforeProgress: rankBefore.progress,
+      afterLevel: rankAfter.level,
+      afterProgress: rankAfter.progress,
+      xpAwarded: operatorXpAward,
+      kills: this.enemiesKilled,
+    };
+    this._gameOverRankCuePlayed = false;
 
     // --- GOLDEN STARS: finite campaign currency, earned from aggression ---
     // Every completed mission grants a flat participation baseline; on top of
@@ -22621,7 +22657,6 @@ export class GameEngine {
     if (this._runVictory && this.deployMissionActive) this.bumpRigStat('maxTeethWin', this.currentMissionTeeth, 'max');
     if (this.onslaughtMode) this.bumpRigStat('pitBestScore', Math.floor(this.player.score), 'max');
     if (this.skirmishMode) this.bumpRigStat('skirmishBestTier', this.skirmTier, 'max');
-    this.syncPlayerLevelStat();
     saveProfile(this.playerProfile);
 
     // Latch victory flags for the GAME_OVER renderer before resetting.
@@ -26642,6 +26677,12 @@ export class GameEngine {
 
     // Game Over overlay
     if (this.gameState === GameState.GAME_OVER) {
+      const gameOverElapsed = Math.max(0, performance.now() / 1000 - this._gameOverEnterTime);
+      if (this._profileRunProgress && this._profileRunProgress.afterLevel > this._profileRunProgress.beforeLevel
+        && gameOverElapsed >= 0.9 && !this._gameOverRankCuePlayed) {
+        this.audio.playUiSelect();
+        this._gameOverRankCuePlayed = true;
+      }
       const actionHint = this.skirmishMode
         ? 'R — RETRY · CLICK / ENTER — MENU'
         : (this.deployMissionActive || this.bossMissionActive)
@@ -26651,7 +26692,8 @@ export class GameEngine {
         this._gameOverVictory,
         this._gameOverBossVictory,
         actionHint,
-        Math.max(0, performance.now() / 1000 - this._gameOverEnterTime),
+        gameOverElapsed,
+        this._profileRunProgress ?? undefined,
       );
     }
 

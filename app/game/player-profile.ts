@@ -2,9 +2,9 @@
  * HELLSHOCK — Persistent Player Profile
  * localStorage-backed save system for meta-progression, sigil tracking, and weapon mods.
  */
-import type { PlayerProfile, SigilMetric, SigilLevelProgress, WeaponSlot, OrdnanceModifier } from './types';
+import type { PlayerProfile, SigilMetric, SigilLevelProgress, WeaponSlot, OrdnanceModifier, ProfileEquipmentUsage } from './types';
 import { PowerWeaponType, GadgetType, DEFAULT_KEY_BINDINGS, KEY_FRAGMENT_ORDER } from './types';
-import { ORDNANCE_CATALOG, SKIRMISH_TIERS } from './asset-config';
+import { ORDNANCE_CATALOG, GADGET_CATALOG, SKIRMISH_TIERS } from './asset-config';
 
 const STORAGE_KEY = 'hellshock_profile';
 
@@ -12,6 +12,9 @@ function defaultProfile(): PlayerProfile {
   return {
     commanderName: null,
     completedRuns: 0,
+    operatorLevel: 1,
+    operatorXp: 0,
+    equipmentUsage: { rigs: {}, gadgets: {}, ordnance: {} },
     lifetimeMetrics: {
       dashKills: 0,
       totalDevours: 0,
@@ -95,7 +98,7 @@ function defaultProfile(): PlayerProfile {
 
 export const RIG_STAT_KEYS: readonly string[] = [
   'totalKills', 'primaryKills', 'secondaryKills', 'dashKills', 'combatDeaths', 'pitBestScore',
-  'pitBossDefeated', 'skirmishBestTier', 'playerLevel', 'blackHoleDeaths', 'maxTeethWin',
+  'pitBossDefeated', 'skirmishBestTier', 'blackHoleDeaths', 'maxTeethWin',
   'molochDefeated', 'basilCode',
 ];
 export function defaultRigStats(): Record<string, number> {
@@ -124,6 +127,53 @@ function parseRigStats(parsed: any): Record<string, number> {
 const VALID_BITE_DOCTRINES = ['SABRE', 'TIGER', 'SHARK', 'CROC'];
 const VALID_RIGS = ['BLUE', 'YELLOW', 'RED', 'BLACK', 'PACKHUNTER', 'REVENANT', 'BEHEMOTH', 'DEATHBLOSSOM', 'THORN', 'TEMPEST', 'JACKAL', 'HYDRA', 'MONSOON', 'TYPHON', 'WULF', 'FROST', 'BASELINE', 'SCRAPHEAP', 'BRUISER', 'SARGE', 'MASTODON'];
 
+function legacyRankFromSavedData(parsed: any): { level: number; progress: number } {
+  const m = parsed?.lifetimeMetrics || {};
+  let remaining = Math.max(0,
+    (Number(m.enemiesKilled) || 0) + (Number(m.totalDevours) || 0) * 3
+    + (Number(m.dashKills) || 0) * 2 + (Number(m.wavesCleared) || 0) * 20
+    + (Number(parsed.goldenStarsEarnedTotal) || 0) * 15 + (Number(parsed.completedRuns) || 0) * 40);
+  let level = 1;
+  let need = 100;
+  while (remaining >= need && level < 99) {
+    remaining -= need;
+    level++;
+    need = Math.floor(need * 1.18);
+  }
+  return { level, progress: need > 0 ? Math.max(0, Math.min(1, remaining / need)) : 0 };
+}
+
+function normalizeOperatorProgress(parsed: any): { level: number; xp: number } {
+  const savedLevel = Number(parsed?.operatorLevel);
+  const levelWasSaved = parsed?.operatorLevel !== undefined && parsed?.operatorLevel !== null && Number.isFinite(savedLevel);
+  const level = Math.max(1, Math.min(50, Math.floor(levelWasSaved ? savedLevel : legacyRankFromSavedData(parsed).level)));
+  if (level >= 50) return { level: 50, xp: 0 };
+  const need = operatorXpToNextLevel(level);
+  const savedXp = Number(parsed?.operatorXp);
+  const xp = levelWasSaved && Number.isFinite(savedXp)
+    ? Math.max(0, Math.min(need - 1, Math.floor(savedXp)))
+    : Math.floor(legacyRankFromSavedData(parsed).progress * need);
+  return { level, xp };
+}
+
+function normalizeEquipmentUsage(parsed: any): ProfileEquipmentUsage {
+  const source = parsed?.equipmentUsage && typeof parsed.equipmentUsage === 'object' ? parsed.equipmentUsage : {};
+  const normalize = (value: any, allowed: Set<string>): Record<string, number> => {
+    const result: Record<string, number> = {};
+    if (!value || typeof value !== 'object') return result;
+    for (const [id, count] of Object.entries(value)) {
+      const n = Number(count);
+      if (allowed.has(id) && Number.isFinite(n) && n > 0) result[id] = Math.floor(n);
+    }
+    return result;
+  };
+  return {
+    rigs: normalize(source.rigs, new Set(VALID_RIGS)),
+    gadgets: normalize(source.gadgets, new Set([...Object.values(GadgetType), ...GADGET_CATALOG.map((g) => String(g.type))])),
+    ordnance: normalize(source.ordnance, new Set(Object.values(PowerWeaponType))),
+  };
+}
+
 export function loadProfile(): PlayerProfile {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -131,6 +181,19 @@ export function loadProfile(): PlayerProfile {
     const parsed = JSON.parse(raw);
     // Merge with defaults to handle schema upgrades
     const def = defaultProfile();
+    const legacyRank = legacyRankFromSavedData(parsed);
+    const operatorProgress = normalizeOperatorProgress(parsed);
+    const rigStats = parseRigStats(parsed);
+    const isLegacyProgressSave = parsed.operatorLevel === undefined || parsed.operatorLevel === null;
+    const unlockedRigs = Array.isArray(parsed.unlockedRigs)
+      ? parsed.unlockedRigs.filter((r: any) => VALID_RIGS.includes(r))
+      : [...def.unlockedRigs];
+    // MONSOON used to unlock at legacy Predator Rank 20; preserve that access
+    // while replacing the rank gate with a normal-play kill milestone.
+    if (isLegacyProgressSave && (legacyRank.level >= 20 || Number(parsed.rigStats?.playerLevel) >= 20)
+      && !unlockedRigs.includes('MONSOON')) {
+      unlockedRigs.push('MONSOON');
+    }
     // Migration: legacy profiles that "completed" a sigil are seeded at level 1.
     const sigilProgress: Record<string, SigilLevelProgress> = { ...(parsed.sigilProgress || {}) };
     if (Array.isArray(parsed.completedSigils)) {
@@ -151,6 +214,9 @@ export function loadProfile(): PlayerProfile {
     return {
       commanderName: typeof parsed.commanderName === 'string' ? parsed.commanderName : def.commanderName,
       completedRuns: parsed.completedRuns ?? def.completedRuns,
+      operatorLevel: operatorProgress.level,
+      operatorXp: operatorProgress.xp,
+      equipmentUsage: normalizeEquipmentUsage(parsed),
       lifetimeMetrics: { ...def.lifetimeMetrics, ...(parsed.lifetimeMetrics || {}) },
       sigilProgress,
       completedSigils: parsed.completedSigils ?? def.completedSigils,
@@ -202,10 +268,8 @@ export function loadProfile(): PlayerProfile {
       // Never restore paid access from a client-editable localStorage value.
       // Native purchase ownership is reconciled with Google Play at startup.
       paidRigBundleOwned: false,
-      unlockedRigs: Array.isArray(parsed.unlockedRigs)
-        ? parsed.unlockedRigs.filter((r: any) => VALID_RIGS.includes(r))
-        : def.unlockedRigs,
-      rigStats: parseRigStats(parsed),
+      unlockedRigs: Array.from(new Set(unlockedRigs)),
+      rigStats,
       // Deploy Map economy — carry forward with safe fallbacks for old saves.
       warbonds: parsed.warbonds ?? def.warbonds,
       warbondsEarnedTotal: parsed.warbondsEarnedTotal ?? parsed.warbonds ?? def.warbondsEarnedTotal,
@@ -680,15 +744,75 @@ export function setBiteDoctrine(
 }
 
 // ============================================================
-// PREDATOR RANK — a single readable "player level" derived from lifetime
-// aggression. Deterministic (no RNG); safe to call every frame for the menu
-// profile panel. Progression rewards devouring, clearing waves, earning stars,
-// and completing runs on top of raw kills.
+// OPERATOR LEVEL — persistent 1–50 prestige progression. Equipment unlocks
+// remain independent; XP is awarded at match end, primarily for kills.
 // ============================================================
-const RANK_TITLES: string[] = [
-  'SCRAP RUNNER', 'GNASHER', 'IRONJAW', 'RAVAGER',
-  'WARLORD', 'DEVOURER', 'APEX PREDATOR', 'TANK EATER',
-];
+export const OPERATOR_MAX_LEVEL = 50;
+
+export function operatorXpToNextLevel(level: number): number {
+  const current = Math.max(1, Math.min(OPERATOR_MAX_LEVEL, Math.floor(Number(level) || 1)));
+  if (current >= OPERATOR_MAX_LEVEL) return 0;
+  return Math.round(60 + current * 16 + current * current * 0.3);
+}
+
+export function operatorRankStage(level: number): string {
+  if (level >= 50) return 'COLONEL';
+  if (level >= 45) return 'MAJOR';
+  if (level >= 35) return 'CAPTAIN';
+  if (level >= 25) return 'LIEUTENANT';
+  if (level >= 15) return 'SERGEANT';
+  if (level >= 10) return 'CORPORAL';
+  if (level >= 5) return 'PRIVATE';
+  return 'RECRUIT';
+}
+
+export function computeOperatorXpAward(metrics: {
+  enemiesKilled?: number; totalDevours?: number; dashKills?: number; wavesCleared?: number;
+}): number {
+  const whole = (n: unknown) => Number.isFinite(Number(n)) ? Math.max(0, Math.floor(Number(n))) : 0;
+  return whole(metrics.enemiesKilled) * 2 + whole(metrics.totalDevours)
+    + whole(metrics.dashKills) + whole(metrics.wavesCleared) * 5;
+}
+
+export function awardOperatorXp(profile: PlayerProfile, amount: number): PlayerProfile {
+  let level = Math.max(1, Math.min(OPERATOR_MAX_LEVEL, Math.floor(Number(profile.operatorLevel) || 1)));
+  let xp = Math.max(0, Math.floor(Number(profile.operatorXp) || 0)) + Math.max(0, Math.floor(Number(amount) || 0));
+  while (level < OPERATOR_MAX_LEVEL) {
+    const need = operatorXpToNextLevel(level);
+    if (xp < need) break;
+    xp -= need;
+    level++;
+  }
+  if (level >= OPERATOR_MAX_LEVEL) xp = 0;
+  return { ...profile, operatorLevel: level, operatorXp: xp };
+}
+
+export type EquipmentUsageCategory = keyof ProfileEquipmentUsage;
+
+export function recordEquipmentUse(
+  profile: PlayerProfile, category: EquipmentUsageCategory, id: string | null | undefined,
+): PlayerProfile {
+  if (!id) return profile;
+  const usage = profile.equipmentUsage ?? { rigs: {}, gadgets: {}, ordnance: {} };
+  const bucket = usage[category] ?? {};
+  return {
+    ...profile,
+    equipmentUsage: {
+      ...usage,
+      [category]: { ...bucket, [id]: (Number(bucket[id]) || 0) + 1 },
+    },
+  };
+}
+
+export function getFavoriteEquipment(
+  profile: PlayerProfile, category: EquipmentUsageCategory,
+): { id: string; uses: number } | null {
+  const bucket = profile.equipmentUsage?.[category] ?? {};
+  const favorite = Object.entries(bucket)
+    .filter(([, uses]) => Number.isFinite(Number(uses)) && Number(uses) > 0)
+    .sort(([idA, usesA], [idB, usesB]) => Number(usesB) - Number(usesA) || idA.localeCompare(idB))[0];
+  return favorite ? { id: favorite[0], uses: Number(favorite[1]) } : null;
+}
 
 export interface PredatorRank {
   level: number;
@@ -700,28 +824,13 @@ export interface PredatorRank {
 }
 
 export function getPredatorRank(profile: PlayerProfile): PredatorRank {
-  const m = profile.lifetimeMetrics;
-  const xp =
-    (m.enemiesKilled || 0) * 1 +
-    (m.totalDevours || 0) * 3 +
-    (m.dashKills || 0) * 2 +
-    (m.wavesCleared || 0) * 20 +
-    (profile.goldenStarsEarnedTotal || 0) * 15 +
-    (profile.completedRuns || 0) * 40;
-
-  let level = 1;
-  let need = 100;
-  let rem = xp;
-  while (rem >= need && level < 99) {
-    rem -= need;
-    level++;
-    need = Math.floor(need * 1.18);
-  }
-  const title = RANK_TITLES[Math.min(RANK_TITLES.length - 1, Math.floor((level - 1) / 5))];
+  const level = Math.max(1, Math.min(OPERATOR_MAX_LEVEL, Math.floor(Number(profile.operatorLevel) || 1)));
+  const need = operatorXpToNextLevel(level);
+  const rem = level >= OPERATOR_MAX_LEVEL ? 0 : Math.max(0, Math.min(need - 1, Math.floor(Number(profile.operatorXp) || 0)));
   return {
     level,
-    title,
-    xp,
+    title: operatorRankStage(level),
+    xp: rem,
     curLevelXp: rem,
     nextLevelXp: need,
     progress: need > 0 ? Math.max(0, Math.min(1, rem / need)) : 0,
