@@ -1323,6 +1323,16 @@ export class AudioManager {
     this.clang(t + 0.035, 140, 0.11, 0.035);
   }
 
+  playMastodonWarDrumsDash() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    this.thump(t, 48, 22, 0.34, 0.62);
+    this.thump(t + 0.055, 72, 30, 0.16, 0.32);
+    this.noiseVoice(t, 0.28, 0.28, 'bandpass', 260, 1600, 0.8);
+    this.clang(t + 0.045, 190, 0.18, 0.055);
+    this.haptic(24);
+  }
+
   /** WULF — suppressed report. Muffled thup + cycling bolt; no crack, no wall
    *  report, no reverb send. heavy=true is the scoped cannon, false the shotgun. */
   playSuppressed(heavy: boolean) {

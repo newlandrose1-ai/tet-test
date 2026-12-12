@@ -5163,7 +5163,7 @@ export interface RigMods {
   /** MASTODON — alternating twin cannon, point-blank shotgun, War Drums/Stampede. */
   mastodon: {
     primaryFireRateHz: number; primaryDamage: number; primaryRange: number; primarySpeed: number;
-    secondaryCooldownSec: number; secondaryDamage: number; secondaryRange: number; secondarySpreadDeg: number; secondaryFalloffMin: number;
+    secondaryCooldownSec: number; secondaryDamage: number; secondaryPellets: number; secondaryRange: number; secondarySpreadDeg: number; secondaryFalloffMin: number;
     warDrumsDurationSec: number; warDrumsCooldownSec: number; warDrumsPrimaryFireRateHz: number; warDrumsShotgunRangeMult: number;
     stampedeSpeedMult: number; stampedeDistanceMult: number; stampedeDamage: number;
   } | null;
@@ -5896,8 +5896,8 @@ export const RIG_IDENTITIES: Record<RigId, RigIdentity> = {
       hpMult: 0.92,
       speedMult: 0.94,
       sarge: {
-        primaryFireRateHz: 1.8, primaryDamage: 18, primaryPellets: 5, primarySpreadDeg: 7, primaryRange: 640, primarySpeed: 1320,
-        secondaryCooldownSec: 4.6, secondaryDamage: 34, secondaryPellets: 7, secondarySpreadDeg: 18, secondaryRange: 340,
+        primaryFireRateHz: 1.8, primaryDamage: 30, primaryPellets: 3, primarySpreadDeg: 2.4, primaryRange: 760, primarySpeed: 1480,
+        secondaryCooldownSec: 4.2, secondaryDamage: 30, secondaryPellets: 9, secondarySpreadDeg: 16, secondaryRange: 560,
         barrageDurationSec: 6, barrageCooldownSec: 34, turretFireRateHz: 3.1, turretShellDamage: 34, turretShellSpeed: 920,
         turretShellRange: 640, turretSpreadDeg: 14, firePatchRadius: 58, firePatchDurationSec: 3.8, firePatchDps: 34, firePatchTickSec: 0.4,
       },
@@ -5918,7 +5918,7 @@ export const RIG_IDENTITIES: Record<RigId, RigIdentity> = {
       speedMult: 0.9,
       mastodon: {
         primaryFireRateHz: 2.7, primaryDamage: 66, primaryRange: 980, primarySpeed: 1480,
-        secondaryCooldownSec: 4.5, secondaryDamage: 190, secondaryRange: 150, secondarySpreadDeg: 82, secondaryFalloffMin: 0.08,
+        secondaryCooldownSec: 4.5, secondaryDamage: 220, secondaryPellets: 15, secondaryRange: 520, secondarySpreadDeg: 58, secondaryFalloffMin: 0.08,
         warDrumsDurationSec: 7, warDrumsCooldownSec: 38, warDrumsPrimaryFireRateHz: 5.1, warDrumsShotgunRangeMult: 2,
         stampedeSpeedMult: 0.78, stampedeDistanceMult: 1.45, stampedeDamage: 220,
       },

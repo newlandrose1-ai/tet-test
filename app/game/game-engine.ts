@@ -262,7 +262,6 @@ export class GameEngine {
   private assistTarget: Enemy | null = null;
   private _assistFirePrimary: boolean = false;
   private _arclightPrimaryWasDown = false;
-  private _mastodonPrimaryWasDown = false;
   // Sprint B: Infiltrator-spawned field objects
   infiltratorDecoys: InfiltratorDecoy[] = [];
   smokeFields: SmokeField[] = [];
@@ -3759,6 +3758,25 @@ export class GameEngine {
     const wh = WEAPON_VISUALS['HELLSTORM'];
     const cannon = `${wm?.uiIcon ?? '⚡'} ${wm?.name ?? 'MALICE'} [LMB]`;
     const shells = `${wh?.uiIcon ?? '🔥'} ${wh?.name ?? 'HELLSTORM'} [${p.hellstormAmmo}/${p.hellstormMaxAmmo}]`;
+
+    if (m.sarge) {
+      return {
+        primaryLabel: '▮ SLUG-BUCK [LMB]', primaryColor: '#FFB52E',
+        secondaryLabel: '✹ EXPANDER [RMB]', secondaryColor: '#FF6A24',
+        subline: 'Tight slug primary · mid-range powerhouse shotgun', sublineColor: 'rgba(255,176,90,0.9)',
+        showPowerRow: false, showShellRow: false,
+        hint: '[LMB] Slug-Buck   [RMB] Expander   [Q] Dragon’s Breath Barrage',
+      };
+    }
+    if (m.mastodon) {
+      return {
+        primaryLabel: '◈ TWIN CANNON [LMB · HOLD]', primaryColor: '#D4C7A8',
+        secondaryLabel: '⁙ LONG-RANGE GRAPE [RMB]', secondaryColor: '#B39A72',
+        subline: this.mastodonWarDrumsTimer > 0 ? 'WAR DRUMS — cannon rhythm accelerated' : 'Alternating cannons · extended spread of heavy shot', sublineColor: 'rgba(220,204,166,0.9)',
+        showPowerRow: false, showShellRow: false,
+        hint: '[LMB] Hold to fire   [RMB] Grape Shot   [Q] War Drums',
+      };
+    }
 
     // HYDRA ULTRA — rapid no-charge cannon on LMB, triple heavy piercing cannons on RMB.
     if (m.hydra) {
@@ -7616,6 +7634,11 @@ export class GameEngine {
             p.dashCooldownTimer = p.dashCooldown * cdMult;
             this.audio.playDash();
             this.audio.playJawsDash();
+            if (stampede) {
+              this.spawnParticlesAt(p.x, p.y, 'DASH_BURST');
+              this.spawnParticlesAt(p.x - p.dashDirX * p.radius * 1.5, p.y - p.dashDirY * p.radius * 1.5, 'DASH_TRAIL');
+              this.audio.playMastodonWarDrumsDash();
+            }
             this.triggerShake(GC.SHAKE_DASH_START, 0.08);
           }
         }
@@ -9144,8 +9167,6 @@ export class GameEngine {
     const arclight = !!this.rigMods.arclight;
     const arclightPress = inp.mouseDown && !this._arclightPrimaryWasDown;
     this._arclightPrimaryWasDown = inp.mouseDown;
-    const mastodonPress = inp.mouseDown && !this._mastodonPrimaryWasDown;
-    this._mastodonPrimaryWasDown = inp.mouseDown;
     if (p.isStaggered) return;
     // Left click — always fires MALICE (Main Cannon). Auto-assist can also request
     // a primary shot when enabled and the player is not manually firing.
@@ -9154,8 +9175,7 @@ export class GameEngine {
     if ((!inp.mouseDown && (!this._assistFirePrimary || arclight)) || (arclight && !arclightPress) || p.isDashing || this.rigMods.packhunter || this.rigMods.behemoth || this.rigMods.deathblossom) return;
     if (this.rigMods.sarge) { this.fireSargePrimary(); return; }
     if (this.rigMods.mastodon) {
-      const fullAuto = this.mastodonWarDrumsTimer > 0;
-      if (fullAuto || mastodonPress || this._assistFirePrimary) this.fireMastodonPrimary();
+      this.fireMastodonPrimary();
       return;
     }
     // THORN fires its combined bullet-hell primary instead of the main cannon.
@@ -9262,6 +9282,7 @@ export class GameEngine {
       });
     }
     this.audio.playSargeIncendiaryShot();
+    this.spawnDirectionalParticles(p.x + Math.cos(p.angle) * p.radius, p.y + Math.sin(p.angle) * p.radius, p.angle, m.turretSpreadDeg * Math.PI / 180, 'HELLSTORM_BLAST');
   }
 
   private fireSargePrimary() {
@@ -9328,7 +9349,7 @@ export class GameEngine {
     this.mastodonSecondaryTimer = m.secondaryCooldownSec;
     const range = m.secondaryRange * (this.mastodonWarDrumsTimer > 0 ? m.warDrumsShotgunRangeMult : 1);
     const spread = m.secondarySpreadDeg * Math.PI / 180;
-    const pelletCount = 9;
+    const pelletCount = m.secondaryPellets;
     for (let i = 0; i < pelletCount; i++) {
       const a = p.angle + (Math.random() - 0.5) * spread;
       this.bullets.push({

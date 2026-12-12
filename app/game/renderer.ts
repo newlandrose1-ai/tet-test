@@ -2386,6 +2386,33 @@ export class Renderer {
       c.strokeStyle = `rgba(221,207,173,${0.42 + pulse * 0.35})`; c.lineWidth = 2;
       c.setLineDash([7, 9]); c.lineDashOffset = -this.time * 45;
       c.beginPath(); c.arc(sx, drawSy, auraR * 0.88, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
+
+      // War Drums energy climbs around the hull, not just under it.
+      c.save();
+      c.translate(sx, drawSy);
+      c.rotate(this.time * 2.4);
+      c.strokeStyle = `rgba(255,226,166,${0.48 + pulse * 0.28})`;
+      c.shadowColor = 'rgba(255,180,72,0.8)'; c.shadowBlur = 10;
+      c.lineWidth = Math.max(1.5, player.radius * 0.07);
+      for (const tilt of [-0.46, 0.46]) {
+        c.beginPath(); c.ellipse(0, 0, player.radius * 1.08, player.radius * 0.58, tilt, 0, Math.PI * 2); c.stroke();
+      }
+      c.shadowBlur = 0;
+      c.fillStyle = `rgba(255,205,110,${0.16 + pulse * 0.12})`;
+      c.beginPath(); c.arc(0, 0, player.radius * 0.72, 0, Math.PI * 2); c.fill();
+      c.restore();
+
+      if (player.mastodonStampedeActive) {
+        const dashPulse = 0.5 + 0.5 * Math.sin(this.time * 18);
+        c.save();
+        c.translate(sx, drawSy);
+        c.rotate(player.angle);
+        c.strokeStyle = `rgba(255,236,188,${0.7 + dashPulse * 0.25})`;
+        c.shadowColor = 'rgba(255,153,40,0.95)'; c.shadowBlur = 18;
+        c.lineWidth = Math.max(2, player.radius * 0.11);
+        c.beginPath(); c.moveTo(player.radius * 0.35, -player.radius * 0.78); c.lineTo(player.radius * 1.8, 0); c.lineTo(player.radius * 0.35, player.radius * 0.78); c.stroke();
+        c.restore();
+      }
     }
 
     // ===== MAGLOCK field — orange containment ring held around the tank =====
@@ -5658,10 +5685,13 @@ export class Renderer {
 
     if (bullet.isSargeShell && speedRaw > 0) {
       const nx = -bullet.vx / speedRaw, ny = -bullet.vy / speedRaw;
-      c.shadowColor = 'rgba(255,130,35,0.95)'; c.shadowBlur = 12;
-      c.beginPath(); c.moveTo(sx, sy); c.lineTo(sx + nx * 24, sy + ny * 24);
-      c.strokeStyle = 'rgba(255,145,35,0.9)'; c.lineWidth = 5; c.lineCap = 'round'; c.stroke();
-      c.beginPath(); c.arc(sx, sy, 4.5, 0, Math.PI * 2); c.fillStyle = '#FFE36E'; c.fill();
+      c.shadowColor = 'rgba(255,78,12,0.98)'; c.shadowBlur = 16;
+      c.beginPath(); c.moveTo(sx, sy); c.lineTo(sx + nx * 30, sy + ny * 30);
+      c.strokeStyle = 'rgba(255,104,18,0.95)'; c.lineWidth = 7; c.lineCap = 'round'; c.stroke();
+      c.beginPath(); c.moveTo(sx + nx * 4, sy + ny * 4); c.lineTo(sx + nx * 22, sy + ny * 22);
+      c.strokeStyle = 'rgba(255,218,86,0.9)'; c.lineWidth = 2.5; c.stroke();
+      c.beginPath(); c.arc(sx, sy, 5.5, 0, Math.PI * 2); c.fillStyle = '#FFF4B0'; c.fill();
+      c.beginPath(); c.arc(sx + nx * 9, sy + ny * 9, 2.2, 0, Math.PI * 2); c.fillStyle = '#FF6A1A'; c.fill();
       c.shadowBlur = 0; c.lineCap = 'butt'; return;
     }
     if (bullet.isMastodonCannon && speedRaw > 0) {
