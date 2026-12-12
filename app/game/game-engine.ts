@@ -7551,7 +7551,7 @@ export class GameEngine {
       // Initiate dash (Phase 35: blocked during deflect lockout)
       // Build 4: dash can't be spammed — cooldown must expire. Bloodlust/Rampage REDUCE CD but don't skip it.
       // Pinball strike still bypasses (it's a once-per-chain special). Drift blocks dash.
-      // Touch triple-tap dash before the aim stick ever had a direction → dash along hull facing.
+      // Touch double-tap dash before the aim stick ever had a direction → dash along hull facing.
       if (inp.dashPressed && this.input.consumeTapDashNoAim()) {
         inp.mouseX = screenCX + Math.cos(p.angle) * 200;
         inp.mouseY = screenCY + Math.sin(p.angle) * 200;

@@ -6599,7 +6599,7 @@ export class Renderer {
       ? [
           { keys: ['L-STICK'], verb: 'PROWL', hint: 'Left stick to move. Never stop moving.' },
           { keys: ['R-STICK'], verb: 'AIM · FIRE', hint: 'Right stick aims & unloads the cannon.' },
-          { keys: ['3× TAP'],  verb: 'DEVOUR', hint: 'Triple-tap the aim zone to dash through weakened prey.' },
+          { keys: ['2× TAP'],  verb: 'DEVOUR', hint: 'Double-tap the aim zone to dash through weakened prey.' },
           { keys: ['ULT'],     verb: 'OVERDRIVE', hint: 'Unleash the beast when the meter is full.' },
         ]
       : [
@@ -6732,8 +6732,8 @@ export class Renderer {
     drawStick(moveStick, '#39ff8a', 'rgba(57,255,138,0.9)');
     drawStick(aimStick, '#FFB703', 'rgba(255,183,3,0.95)');
 
-    // Right-thumb aim home (former DASH slot): idle ring + triple-tap hint, dash cooldown arc,
-    // and the FINAL STAND lunge plate (same triple-tap gesture).
+    // Right-thumb aim home (former DASH slot): idle ring + double-tap hint, dash cooldown arc,
+    // and the FINAL STAND lunge plate (same double-tap gesture).
     const az = L.aimZone;
     c.textAlign = 'center';
     c.textBaseline = 'middle';
@@ -6754,7 +6754,7 @@ export class Renderer {
       c.font = `700 ${Math.max(14, lr * 0.5)}px 'Teko', 'Rajdhani', sans-serif`;
       c.fillText('LUNGE', az.cx, az.cy - lr * 0.2);
       c.font = `600 ${Math.max(11, lr * 0.28)}px 'Teko', 'Rajdhani', sans-serif`;
-      c.fillText(`3× TAP · ×${n}`, az.cx, az.cy + lr * 0.32);
+      c.fillText(`2× TAP · ×${n}`, az.cx, az.cy + lr * 0.32);
     } else if (!aimStick.active) {
       c.globalAlpha = 0.32;
       c.strokeStyle = '#FFB703';
@@ -6767,7 +6767,7 @@ export class Renderer {
       c.font = `700 ${Math.max(11, az.r * 0.42)}px 'Teko', 'Rajdhani', sans-serif`;
       c.fillText('AIM', az.cx, az.cy - az.r * 0.16);
       c.font = `600 ${Math.max(10, az.r * 0.26)}px 'Teko', 'Rajdhani', sans-serif`;
-      c.fillText('3× TAP DASH', az.cx, az.cy + az.r * 0.3);
+      c.fillText('2× TAP DASH', az.cx, az.cy + az.r * 0.3);
     }
     const dr = lungeMode ? 0 : (opts.dashRatio ?? 0);
     if (dr > 0) {

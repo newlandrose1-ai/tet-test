@@ -31,7 +31,7 @@ export interface MobileLayout {
   aimDeadzone: number;
   /** Round action buttons (bottom-right cluster). */
   buttons: MobileButton[];
-  /** Idle home of the right-thumb aim stick (former DASH slot) — drawn ring + triple-tap hint. */
+  /** Idle home of the right-thumb aim stick (former DASH slot) — drawn ring + double-tap hint. */
   aimZone: { cx: number; cy: number; r: number };
   /** Rounded pause button (top-right). */
   pause: MobileRect;
@@ -57,7 +57,7 @@ export const MOBILE_CONTROL_SIZES: { label: string; scale: number }[] = [
 /** Aim-stick deadzone (fraction of stickRadius). PROPOSED. */
 export const AIM_DEADZONE = 0.14;
 
-/** Triple-tap dash on the aim pointer. windowMs = max gap between consecutive tap touch-downs;
+/** Double-tap dash on the aim pointer. windowMs = max gap between consecutive tap touch-downs;
  *  maxTapMs = longest press that still counts as a tap; moveTolFrac × stickRadius = drag distance
  *  that cancels the sequence. All PROPOSED. */
 export const TAP_DASH = { windowMs: 450, maxTapMs: 220, moveTolFrac: 0.2 };
@@ -126,7 +126,7 @@ export function computeMobileLayout(w: number, h: number): MobileLayout {
     { key: 'ability', label: 'RIG', cx: ax - side * R * 1.95, cy: ay - R * 1.95, r: R * 0.9 },
     { key: 'gadget', label: 'GADGET', cx: ax - side * R * 4.4, cy: ay, r: R * 0.86 },
   ];
-  // Right-thumb aim home: the former DASH slot. Purely the idle anchor + triple-tap hint ring —
+  // Right-thumb aim home: the former DASH slot. Purely the idle anchor + double-tap hint ring —
   // the floating aim stick itself starts wherever the aim thumb lands on its half of the screen.
   const aimZone = { cx: ax - side * R * 2.3, cy: ay, r: R * 0.95 };
 

@@ -62,7 +62,7 @@ export class InputManager {
 
   private canvas: HTMLCanvasElement;
   private dashQueued: boolean = false;
-  // Triple-tap dash state (aim pointer only; see TAP_DASH). No per-frame work, no allocations.
+  // Double-tap dash state (aim pointer only; see TAP_DASH). No per-frame work, no allocations.
   private tapCount = 0;
   private tapLastDownT = 0;
   private tapPrevOk = false;
@@ -246,7 +246,7 @@ export class InputManager {
           else role = 'move';
         }
         this.touches.set(t.identifier, { role, buttonKey, startX: p.x, startY: p.y, curX: p.x, curY: p.y, downT: performance.now(), moved: false });
-        // TRIPLE-TAP DASH: only aim-pointer touch-downs count; fires on the 3rd, then resets.
+        // DOUBLE-TAP DASH: only aim-pointer touch-downs count; fires on the 2nd, then resets.
         if (role === 'aim') this.onAimTapDown();
       }
       this.recomputeGameplay();
@@ -385,28 +385,28 @@ export class InputManager {
     }
   }
 
-  /** Aim-pointer touch-down: extend or restart the triple-tap sequence; 3rd tap queues ONE dash. */
+  /** Aim-pointer touch-down: extend or restart the double-tap sequence; 2nd tap queues ONE dash. */
   private onAimTapDown() {
     const now = performance.now();
     const linked = this.tapPrevOk && this.tapCount > 0 && now - this.tapLastDownT <= TAP_DASH.windowMs;
     this.tapCount = (linked ? this.tapCount : 0) + 1;
     this.tapLastDownT = now;
     this.tapPrevOk = false;
-    if (this.tapCount >= 3) {
+    if (this.tapCount >= 2) {
       this.dashQueued = true; // same one-shot queue the Space bar feeds — all dash logic reused
       this.tapDashNoAim = this.lastAimDX === 0 && this.lastAimDY === 0;
       this.tapCount = 0;
     }
   }
 
-  /** Drop any partial triple-tap (pause, cancel, focus loss, orientation change, leaving play). */
+  /** Drop any partial double-tap (pause, cancel, focus loss, orientation change, leaving play). */
   resetTapSequence() {
     this.tapCount = 0;
     this.tapPrevOk = false;
     this.tapLastDownT = 0;
   }
 
-  /** True once (per dash) when a triple-tap dash fired before the aim stick ever had a direction:
+  /** True once (per dash) when a double-tap dash fired before the aim stick ever had a direction:
    *  the engine then aims the dash along the hull facing. */
   consumeTapDashNoAim(): boolean {
     const v = this.tapDashNoAim;
