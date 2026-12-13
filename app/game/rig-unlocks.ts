@@ -1,12 +1,19 @@
 // Rig unlock evaluation. The rules themselves live in asset-config.ts → RIG_UNLOCKS / BASE_RIGS.
-import { RIG_UNLOCKS, BASE_RIGS, PAID_BUNDLE_RIG_IDS, RigId } from './asset-config';
+import { RIG_UNLOCKS, BASE_RIGS, PAID_BUNDLE_RIG_IDS, DISABLED_RIG_IDS, RigId } from './asset-config';
 import type { PlayerProfile } from './types';
 
 export function isPlaytestRigUnlockEnabled(): boolean {
   return process.env.NEXT_PUBLIC_PLAYTEST_UNLOCK_PAID_RIGS === 'true';
 }
 
+export function isRigDisabled(id: string): boolean {
+  return (DISABLED_RIG_IDS as readonly string[]).includes(id);
+}
+
 export function isRigUnlocked(profile: PlayerProfile | null | undefined, id: string): boolean {
+  // Disabled rigs stay locked no matter what: bundle ownership and the playtest
+  // override do not re-enable them while they are in DISABLED_RIG_IDS.
+  if (isRigDisabled(id)) return false;
   // The workflow may opt the debug APK into these two rigs for mechanics
   // playtesting; the override never mutates the Google Play entitlement mirror.
   if ((PAID_BUNDLE_RIG_IDS as readonly string[]).includes(id)) {
@@ -19,6 +26,7 @@ export function isRigUnlocked(profile: PlayerProfile | null | undefined, id: str
 
 /** Hidden rigs are not listed anywhere until unlocked. */
 export function isRigListed(profile: PlayerProfile | null | undefined, id: string): boolean {
+  if (isRigDisabled(id)) return false;
   return !RIG_UNLOCKS[id as RigId]?.hiddenRig || isRigUnlocked(profile, id);
 }
 

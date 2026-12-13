@@ -5928,7 +5928,12 @@ export const RIG_IDENTITIES: Record<RigId, RigIdentity> = {
 
 /** Order used for any rig selection layout. Hidden rigs (RIG_UNLOCKS hiddenRig) are
  *  appended only when unlocked. */
-export const RIG_ORDER: RigId[] = ['BLUE', 'YELLOW', 'RED', 'PACKHUNTER', 'BEHEMOTH', 'TEMPEST', 'JACKAL', 'SARGE', 'MASTODON'];
+export const RIG_ORDER: RigId[] = ['BLUE', 'YELLOW', 'RED', 'PACKHUNTER', 'BEHEMOTH', 'TEMPEST', 'JACKAL'];
+
+/** Temporarily disabled rigs (14 Dec 2026): kits stay in the code, but these rigs are
+ *  not listed, cannot be equipped, and stay locked even for bundle owners and the
+ *  playtest override. Remove an id here (and restore it to RIG_ORDER) to re-enable it. */
+export const DISABLED_RIG_IDS: RigId[] = ['SARGE', 'MASTODON'];
 
 // ===== RIG UNLOCKS — SINGLE SOURCE OF TRUTH (Stage 1 rewrite) =====
 // Base rigs are owned on first play. Every other rig unlocks the moment its profile stat
