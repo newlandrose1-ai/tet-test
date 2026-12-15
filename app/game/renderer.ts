@@ -10593,8 +10593,8 @@ export class Renderer {
     });
   }
 
-  drawWaveClear(wave: Wave, progress: number, bonusScore: number) {
-    const dur = GAME_CONSTANTS.WAVE_CLEAR_DURATION;
+  drawWaveClear(wave: Wave, progress: number, bonusScore: number, duration: number = GAME_CONSTANTS.WAVE_CLEAR_DURATION) {
+    const dur = duration;
     const p = Math.max(0, Math.min(1, progress));
     this.drawIntroCard({
       elapsed: p * dur,

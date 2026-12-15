@@ -26688,8 +26688,9 @@ export class GameEngine {
       const waveIdx = this.waveManager.currentWaveIndex;
       const wave = this.waveManager.waves[waveIdx];
       if (wave) {
-        const progress = 1 - (this.waveClearTimer / GC.WAVE_CLEAR_DURATION);
-        r.drawWaveClear(wave, progress, wave.bonusScore);
+        const clearDuration = this.deployClockActive() ? DEPLOY_MISSION_PACING.waveClearSec : GC.WAVE_CLEAR_DURATION;
+        const progress = 1 - (this.waveClearTimer / clearDuration);
+        r.drawWaveClear(wave, progress, wave.bonusScore, clearDuration);
       }
     }
 
