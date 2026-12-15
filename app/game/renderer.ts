@@ -14834,12 +14834,12 @@ export class Renderer {
       (c as any).letterSpacing = '0px';
     }
     // Chassis stat bars are intentionally hidden.
-    // Specializes in
+    // Game loop
     dy += 12;
     c.font = `800 11px ${F.displayFont}`;
     (c as any).letterSpacing = '1.5px';
     c.fillStyle = 'rgba(255,255,255,0.7)';
-    c.fillText('SPECIALIZES IN', dp.x + dpad, dy);
+    c.fillText('GAME LOOP', dp.x + dpad, dy);
     (c as any).letterSpacing = '0px';
     dy += 18;
     c.font = `500 12px ${F.displayFont}`;
@@ -14848,17 +14848,7 @@ export class Renderer {
       c.fillText(ln, dp.x + dpad, dy + li * 15);
     });
     dy += 42;
-    // Signature power line
-    const special = this.rigSpecialLine(did);
-    if (special) {
-      c.font = `bold 12px ${F.displayFont}`;
-      c.fillStyle = dac;
-      this.wrapTextLines(special, `bold 12px ${F.displayFont}`, dp.w - dpad * 2).slice(0, 3).forEach((ln, li) => {
-        c.fillText(ln, dp.x + dpad, dy + li * 16);
-      });
-      dy += 56;
-    }
-    // Blurb (fills remaining space, clipped to panel)
+    // Bio, followed by the rig ability.
     if (!dlocked) {
       c.font = `13px ${F.displayFont}`;
       c.fillStyle = 'rgba(255,255,255,0.48)';
@@ -14868,6 +14858,15 @@ export class Renderer {
         const ly = dy + li * 17;
         if (ly > blurbMaxY) break;
         c.fillText(blurbLines[li], dp.x + dpad, ly);
+      }
+      dy += Math.min(blurbLines.length, Math.max(0, Math.floor((blurbMaxY - dy) / 17) + 1)) * 17 + 4;
+      const special = this.rigSpecialLine(did);
+      if (special) {
+        c.font = `bold 12px ${F.displayFont}`;
+        c.fillStyle = dac;
+        this.wrapTextLines(special, `bold 12px ${F.displayFont}`, dp.w - dpad * 2).slice(0, 3).forEach((ln, li) => {
+          c.fillText(ln, dp.x + dpad, dy + li * 16);
+        });
       }
     } else {
       // --- LOCKED DETAIL: prominent unlock requirement ---
@@ -15094,9 +15093,9 @@ export class Renderer {
     if (id === 'WULF') return '✦ Scoped SIDECAR cannon · hold [LMB] drop / reattach → speed + fire-rate aura · [RMB] SILENCED shotgun · [Q] THE PING sweep';
     if (id === 'FROST') return '✦ Close-mid SMG · [RMB] FLARE paints prey → crits + lifesteal (4 flares) · [Q] WHITEOUT snow, 75% slow';
     if (id === 'MONSOON') return '✦ Slow HOMING cannon · [RMB] SONIC DISCHARGER wide-cone blast · [Q] CHAIN TETHER hook → pulse → reel-in';
-    if (id === 'BLUE') return '✦ Chain surges ×1.5 devouring higher tiers';
-    if (id === 'YELLOW') return '✦ Dual gadgets — cooldown & power boosted';
-    if (id === 'RED') return '✦ Activatable Auto-MG (3s burst / 8s cd)';
+    if (id === 'BLUE') return '✦ Astral Sword — fire a large projectile which pulls in enemies along its path before detonating on Dash.';
+    if (id === 'YELLOW') return '✦ Fire a crit rocket and follow up payloads to stun, stupor and strike your enemies.';
+    if (id === 'RED') return '✦ Dual repeaters — fire twin streams of highly accurate, highly deadly automatic fire.';
     if (id === 'PACKHUNTER') return '✦ Companion drone · [Q] Holo Swarm · [C] Overdrive';
     if (id === 'REVENANT') return '✦ KILL > HARVEST > SUMMON · burst cannon · [RMB] possession aura · possessed kills speed the cannon (≤×2) · [Q] spectral shotguns';
     if (id === 'BEHEMOTH') return '✦ Spin-up minigun · HEAT → [RMB] Heavy Shotgun · [Q] Missile Salvo';
@@ -15280,22 +15279,11 @@ export class Renderer {
       c.textAlign = 'left';
     }
 
-    // --- Detail column (stats + special + blurb) ---
+    // --- Detail column: game loop, bio, then rig ability ---
     let ry = twoCol ? y + 40 : ly;
     // Chassis stat bars are intentionally hidden.
 
-    // Special power line
-    const special = this.rigSpecialLine(id);
-    if (special) {
-      c.font = `bold 11px ${F.displayFont}`;
-      c.fillStyle = accent;
-      this.wrapTextLines(special, `bold 11px ${F.displayFont}`, colW - (twoCol ? 0 : pad * 2)).slice(0, 3).forEach((ln, li) => {
-        c.fillText(ln, colX + (twoCol ? 0 : pad), ry + li * 14);
-      });
-      ry += 14 * Math.min(3, this.wrapTextLines(special, `bold 11px ${F.displayFont}`, colW - (twoCol ? 0 : pad * 2)).length) + 6;
-    }
-
-    // Blurb (fills remaining height) — skip for locked cards
+    // Bio (fills remaining height) — skip for locked cards
     if (!locked) {
       const blurbTop = ry;
       const maxBlurbLines = Math.max(0, Math.floor((y + cardH - pad - blurbTop) / 15));
@@ -15304,6 +15292,15 @@ export class Renderer {
         c.fillStyle = 'rgba(255,255,255,0.5)';
         this.wrapTextLines(rig.blurb, `12px ${F.displayFont}`, colW - (twoCol ? 0 : pad * 2)).slice(0, maxBlurbLines).forEach((ln, li) => {
           c.fillText(ln, colX + (twoCol ? 0 : pad), blurbTop + li * 15);
+        });
+      }
+      ry = blurbTop + Math.min(maxBlurbLines, this.wrapTextLines(rig.blurb, `12px ${F.displayFont}`, colW - (twoCol ? 0 : pad * 2)).length) * 15 + 6;
+      const special = this.rigSpecialLine(id);
+      if (special) {
+        c.font = `bold 11px ${F.displayFont}`;
+        c.fillStyle = accent;
+        this.wrapTextLines(special, `bold 11px ${F.displayFont}`, colW - (twoCol ? 0 : pad * 2)).slice(0, 3).forEach((ln, li) => {
+          c.fillText(ln, colX + (twoCol ? 0 : pad), ry + li * 14);
         });
       }
     } else {

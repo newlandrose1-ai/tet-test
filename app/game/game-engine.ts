@@ -492,6 +492,7 @@ export class GameEngine {
   // Paired Google Play rigs — all combat values are sourced from asset-config.ts.
   private sargePrimaryTimer = 0;
   private sargeSecondaryTimer = 0;
+  private _sargeSecondaryWasDown = false;
   private sargeBarrageTimer = 0;
   private sargeBarrageCooldown = 0;
   private sargeTurretFireTimer = 0;
@@ -9164,15 +9165,15 @@ export class GameEngine {
   private handleShooting() {
     const p = this.player;
     const inp = this.input.state;
-    const arclight = !!this.rigMods.arclight;
-    const arclightPress = inp.mouseDown && !this._arclightPrimaryWasDown;
-    this._arclightPrimaryWasDown = inp.mouseDown;
     if (p.isStaggered) return;
     // Left click — always fires MALICE (Main Cannon). Auto-assist can also request
     // a primary shot when enabled and the player is not manually firing.
     // PackHunter has NO main cannon — only shotgun + ordnance.
     // BEHEMOTH has NO main cannon — LMB spins up the heavy minigun (updateBehemoth).
-    if ((!inp.mouseDown && (!this._assistFirePrimary || arclight)) || (arclight && !arclightPress) || p.isDashing || this.rigMods.packhunter || this.rigMods.behemoth || this.rigMods.deathblossom) return;
+    if ((!inp.mouseDown && !this._assistFirePrimary) || p.isDashing || this.rigMods.behemoth || this.rigMods.deathblossom) return;
+    // PACKHUNTER has no cannon; its primary is the incendiary shotgun. On mobile,
+    // the shared auto-target request drives that primary directly.
+    if (this.rigMods.packhunter) { if (this._assistFirePrimary) this.fireHellstorm(); return; }
     if (this.rigMods.sarge) { this.fireSargePrimary(); return; }
     if (this.rigMods.mastodon) {
       this.fireMastodonPrimary();
@@ -9329,7 +9330,11 @@ export class GameEngine {
     const m = this.rigMods.mastodon, p = this.player;
     if (!m || this.mastodonPrimaryTimer > 0 || p.isDashing) return;
     const rapid = this.mastodonWarDrumsTimer > 0;
-    this.mastodonPrimaryTimer = 1 / (rapid ? m.warDrumsPrimaryFireRateHz : m.primaryFireRateHz);
+    const drumsT = rapid ? Math.max(0, Math.min(1, 1 - this.mastodonWarDrumsTimer / m.warDrumsDurationSec)) : 0;
+    const fireRate = rapid
+      ? m.primaryFireRateHz * Math.pow(m.warDrumsMaxPrimaryFireRateHz / m.primaryFireRateHz, drumsT)
+      : m.primaryFireRateHz;
+    this.mastodonPrimaryTimer = 1 / fireRate;
     this.mastodonBarrelSide = this.mastodonBarrelSide === 1 ? -1 : 1;
     const side = this.mastodonBarrelSide;
     const sx = p.x + Math.cos(p.angle + Math.PI / 2) * side * p.radius * 0.44 + Math.cos(p.angle) * (p.radius + 5);
@@ -9356,7 +9361,7 @@ export class GameEngine {
         id: this.nextId(), x: p.x + Math.cos(p.angle) * p.radius, y: p.y + Math.sin(p.angle) * p.radius,
         vx: Math.cos(a) * 820, vy: Math.sin(a) * 820, radius: 6.5,
         damage: this.weaponDamage(m.secondaryDamage / pelletCount), pierceCount: 0, maxPierce: 1, alive: true, fromPlayer: true,
-        isArtilleryShot: false, hitEnemies: new Set(), damageType: DamageType.KINETIC, hitWallIds: new Set(), isPellet: true,
+        isArtilleryShot: false, hitEnemies: new Set(), damageType: DamageType.KINETIC, hitWallIds: new Set(), isPellet: true, isMastodonShotgun: true,
         maxRange: range, travelled: 0, falloffOriginX: p.x, falloffOriginY: p.y, falloffRange: m.secondaryRange, falloffMin: m.secondaryFalloffMin,
       });
     }
@@ -9402,11 +9407,13 @@ export class GameEngine {
   private updateAutoAssist(dt: number) {
     this._assistFirePrimary = false;
     this.assistTarget = null;
-    if (!this.playerProfile.assistAutoFire) return;
+    const mobileAutoFire = this.input.usingTouch && this.deviceInfo.deviceClass !== 'desktop';
+    if (!this.playerProfile.assistAutoFire && !mobileAutoFire) return;
     const p = this.player;
     if (!p.alive || p.isDashing || p.isStaggered) return;
-    // Cannon rigs only — packhunter/behemoth/deathblossom have no main cannon.
-    if (this.rigMods.packhunter || this.rigMods.behemoth || this.rigMods.deathblossom) return;
+    // All rigs with a primary weapon participate in the shared mobile aim assist.
+    // Rigs whose primary is driven by a dedicated update loop consume the same
+    // _assistFirePrimary flag in that loop; they are not excluded here.
 
     // Respect manual control: if the player is actively firing or aiming, don't interfere.
     const inp = this.input.state;
@@ -9465,11 +9472,13 @@ export class GameEngine {
       this._munitionsFired = false;
     }
     const rmb = this.input.state.rightMouseDown;
+    const sargePumpPress = rmb && !this._sargeSecondaryWasDown;
+    this._sargeSecondaryWasDown = rmb;
     if (rmb && !this.rigMods.typhon && !this.rigMods.revenant) {
       this._rightHoldTimer += dt;
       // BLACK rig swaps the shotgun slot for the LASER PROSPO (hitscan cone).
       {
-        if (this.rigMods.sarge) this.fireSargeSecondary();
+        if (this.rigMods.sarge) { if (sargePumpPress) this.fireSargeSecondary(); }
         else if (this.rigMods.mastodon) this.fireMastodonShotgun();
         else if (this.rigMods.black) this.fireLaserProspo();
         else if (this.rigMods.behemoth) this.fireBehemothHeavyShotgun();
@@ -10060,7 +10069,7 @@ export class GameEngine {
     }
     this._prevBlackQ = qDown;
 
-    const holding = this.blackQTimer > 0 && p.alive && !p.isDashing && !p.isStaggered && this.input.state.mouseDown;
+    const holding = this.blackQTimer > 0 && p.alive && !p.isDashing && !p.isStaggered && (this.input.state.mouseDown || this._assistFirePrimary);
     if (this.blackQTimer > 0) {
       this.blackQTimer -= dt;
       if (this.blackQTimer <= 0) { this.blackQTimer = 0; this.blackQLinger = black.qAuraLingerSec; }
@@ -10755,7 +10764,7 @@ export class GameEngine {
     if (this.rvSpectralT > 0) {
       this.rvSpectralT = Math.max(0, this.rvSpectralT - dt);
       this._rvSpectralFireT -= dt;
-      if ((inp.mouseDown || qDown) && alive && !p.isDashing && this._rvSpectralFireT <= 0) {
+      if ((inp.mouseDown || this._assistFirePrimary || qDown) && alive && !p.isDashing && this._rvSpectralFireT <= 0) {
         this._rvSpectralFireT = rv.spectralInterval;
         const spread = rv.spectralSpreadDeg * Math.PI / 180;
         const dmg = this.weaponDamage(GC.HELLSTORM_DAMAGE * rv.spectralDamageMult);
@@ -11155,7 +11164,7 @@ export class GameEngine {
       compactInPlace(this.laserBolts, lb => lb.timer > 0);
     }
     if (this.dbPrimaryT > 0) this.dbPrimaryT -= dt;
-    if (inp.mouseDown && p.alive && !p.isDashing && !p.isStaggered && this.dbPrimaryT <= 0) {
+    if ((inp.mouseDown || this._assistFirePrimary) && p.alive && !p.isDashing && !p.isStaggered && this.dbPrimaryT <= 0) {
       this.dbPrimaryT = db.primaryInterval * this.megaBuffCooldownMult();
       let target: Enemy | null = null;
       let best = db.primaryRange * db.primaryRange;
@@ -11362,7 +11371,7 @@ export class GameEngine {
     }
 
     // --- Heavy minigun: LMB spins up (fire rate ramps), releasing spins down ---
-    const firing = inp.mouseDown && !p.isDashing && !p.isStaggered;
+    const firing = (inp.mouseDown || this._assistFirePrimary) && !p.isDashing && !p.isStaggered;
     if (firing) {
       this.behemothSpin = Math.min(1, this.behemothSpin + dt / Math.max(0.01, beh.minigunSpinUpSec));
     } else {
@@ -12198,34 +12207,20 @@ export class GameEngine {
       if (st.critTimer <= 0) { st.critTimer = 0; st.critBonus = 0; }
     }
 
-    // OVERCHARGE UPLINK — crit surge plus a rocket every half second.
-    if (st.uplinkActive) {
-      st.uplinkTimer -= dt;
-      st.rocketTimer -= dt;
-      if (st.rocketTimer <= 0) {
-        st.rocketTimer = GC.UPLINK_ROCKET_INTERVAL;
-        this.firePodRocket();
-      }
-      if (st.uplinkTimer <= 0) {
-        st.uplinkActive = false;
-        this.audio.playOverdriveEnd();
-        this.addKillNotification('UPLINK OFFLINE', '#FFD23F');
-      }
-    }
-
-    const keys = this.input.state.keys;
-    // F now belongs to the universal OVERCLOCK — Nanoforge unbound (code kept, pending director call).
-    const fKey = false && !!keys['f'], cKey = !!keys['c'], vKey = !!keys['v'];
-    const canAct = p.alive && !p.isStaggered;
-    if (fKey && !this._prevFieldKey && canAct && st.fieldCd <= 0) this.deployNanoforge();
-    if (cKey && !this._prevPylonKey && canAct && st.pylonCd <= 0) this.deployPylon();
-    if (vKey && !this._prevUplinkKey && canAct && !st.uplinkActive &&
-        st.charge >= GC.UPLINK_CHARGE_REQUIRED) this.startOverchargeUplink();
-    this._prevFieldKey = fKey; this._prevPylonKey = cKey; this._prevUplinkKey = vKey;
+    // ArcLight now has one active ability: Q EMP + Rocket Pod. The former
+    // F Nanoforge, C Tesla Pylon, and V Overcharge Uplink are intentionally inert.
+    st.fieldCd = 0;
+    st.pylonCd = 0;
+    st.charge = 0;
+    st.chargeFlash = 0;
+    st.uplinkActive = false;
+    st.uplinkTimer = 0;
+    st.rocketTimer = 0;
+    this._prevFieldKey = false;
+    this._prevPylonKey = false;
+    this._prevUplinkKey = false;
 
     this.updatePodRockets(dt);
-    this.updateNanoforge(dt);
-    this.updatePylon(dt);
   }
 
   // ===== SC-2 TEMPEST — arc-lightning CONDUCTOR chassis =====
@@ -12951,17 +12946,8 @@ export class GameEngine {
   }
 
   /** Feed the Overcharge Uplink meter. Only accrues on a YELLOW chassis. */
-  private arclightCharge(amount: number) {
-    if (!this.rigMods.arclight) return;
-    const st = this.arclightRig;
-    if (st.uplinkActive) return;
-    const before = st.charge;
-    st.charge = Math.min(GC.UPLINK_CHARGE_REQUIRED, st.charge + amount);
-    if (before < GC.UPLINK_CHARGE_REQUIRED && st.charge >= GC.UPLINK_CHARGE_REQUIRED) {
-      st.chargeFlash = 1;
-      this.audio.playMgCooldownReady();
-      this.addKillNotification('UPLINK READY [V]', '#FFD23F');
-    }
+  private arclightCharge(_amount: number) {
+    // Q-linked rocket/stun hits no longer charge a removed V ability.
   }
 
   /** Total additive crit chance the ARCLIGHT kit is granting right now. */
@@ -13822,7 +13808,7 @@ export class GameEngine {
     this.updateWulfRockets(dt, m);
 
     // LMB: tap = cannon (attached); hold = detach / reattach (inside aura).
-    const lmb = !!this.input.state.mouseDown && p.alive && !p.isStaggered && !p.isDashing;
+    const lmb = (!!this.input.state.mouseDown || this._assistFirePrimary) && p.alive && !p.isStaggered && !p.isDashing;
     const press = lmb && !this._wfPrevLmb;
     this._wfPrevLmb = lmb;
     // A tap that lands just before the gate opens is kept, not eaten (tap-fire feel).
@@ -20048,6 +20034,32 @@ export class GameEngine {
                 ricochet: true,
               });
               this.spawnDirectionalParticles(e.x, e.y, ang, Math.PI * 0.3, 'MALICE_MUZZLE');
+            }
+          }
+
+          // MASTODON secondary — one controlled ricochet to a nearby enemy.
+          // The spawned round is flagged as a ricochet so it cannot chain again.
+          if (b.isMastodonShotgun && !b.ricochet && this.rigMods.mastodon) {
+            let target: Enemy | null = null;
+            let bestD = 260;
+            for (const o of this.enemies) {
+              if (!o.alive || o.id === e.id) continue;
+              const d = Math.hypot(o.x - e.x, o.y - e.y);
+              if (d < bestD) { bestD = d; target = o; }
+            }
+            if (target) {
+              const ang = Math.atan2(target.y - e.y, target.x - e.x);
+              const speed = 920;
+              this.bullets.push({
+                id: this.nextId(), x: e.x, y: e.y,
+                vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed,
+                radius: b.radius, damage: Math.max(1, Math.round(b.damage * 0.45)),
+                pierceCount: 0, maxPierce: 1, alive: true, fromPlayer: true,
+                isArtilleryShot: false, hitEnemies: new Set<number>([e.id]),
+                damageType: DamageType.KINETIC, hitWallIds: new Set<number>(),
+                isPellet: true, ricochet: true, maxRange: 300, travelled: 0,
+              });
+              this.spawnDirectionalParticles(e.x, e.y, ang, Math.PI * 0.25, 'HELLSTORM_BLAST');
             }
           }
 

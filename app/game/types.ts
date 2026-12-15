@@ -1232,6 +1232,7 @@ export interface Bullet {
   isHydraHeavy?: boolean;        // HYDRA — a triple-heavy-cannon round (bright cyan armour+wall piercer)
   isSargeShell?: boolean;        // SARGE — incendiary turret shell that leaves a damaging fire patch
   isMastodonCannon?: boolean;    // MASTODON — alternating twin-cannon round
+  isMastodonShotgun?: boolean;   // MASTODON — secondary pellet eligible for one-hop ricochet
   mastodonBarrelSide?: -1 | 1;   // MASTODON — which cannon fired (distinct pitch/visual)
   falloffOriginX?: number;       // MASTODON — point-blank shotgun falloff origin
   falloffOriginY?: number;

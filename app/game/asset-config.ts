@@ -5164,7 +5164,7 @@ export interface RigMods {
   mastodon: {
     primaryFireRateHz: number; primaryDamage: number; primaryRange: number; primarySpeed: number;
     secondaryCooldownSec: number; secondaryDamage: number; secondaryPellets: number; secondaryRange: number; secondarySpreadDeg: number; secondaryFalloffMin: number;
-    warDrumsDurationSec: number; warDrumsCooldownSec: number; warDrumsPrimaryFireRateHz: number; warDrumsShotgunRangeMult: number;
+    warDrumsDurationSec: number; warDrumsCooldownSec: number; warDrumsPrimaryFireRateHz: number; warDrumsMaxPrimaryFireRateHz: number; warDrumsShotgunRangeMult: number;
     stampedeSpeedMult: number; stampedeDistanceMult: number; stampedeDamage: number;
   } | null;
 }
@@ -5227,11 +5227,11 @@ export const RIG_IDENTITIES: Record<RigId, RigIdentity> = {
   BLUE: {
     id: 'BLUE',
     name: 'BULWARK',
-    role: 'DASH / DEFENSE / CROWD CONTROL',
+    role: 'SLASH > DASH > DEVOUR',
     classTag: 'INITIATOR',
     specialty: 'Yanking a whole pack into one pile, then dashing through it',
     stats: { hull: 4, speed: 3, firepower: 3, utility: 4 },
-    blurb: 'Tactical initiator. Throw the Rail-Sword [Q] to embed and drag a pack into one pile, then dash the embed point and shred — every point of damage converts into stolen armour. +20% HP, +10% DR while planted.',
+    blurb: 'Bulwark is a fresh model off the assembly line, what he lacks in experience he makes up for in ferocity.',
     accent: '#0088FF',
     mods: {
       ...NEUTRAL_RIG_MODS,
@@ -5248,11 +5248,11 @@ export const RIG_IDENTITIES: Record<RigId, RigIdentity> = {
   YELLOW: {
     id: 'YELLOW',
     name: 'ARCLIGHT',
-    role: 'GADGETS / SUPPORT / CRIT',
+    role: 'SCOUT > STUN > STRIKE',
     classTag: 'SUPPORT',
     specialty: 'Gadget zoning — fields, pylons and homing crit rockets',
     stats: { hull: 2, speed: 3, firepower: 3, utility: 5 },
-    blurb: 'Support platform. The EMP launcher [Q] also kicks a homing crit rocket at the nearest target — it stuns and crit-marks. Plant a Tesla Pylon [C] to arc stunning lightning, then burn the Overcharge Uplink [V] for a crit surge and continuous rockets. Dual gadgets, 25% faster cooldowns, 30% stronger — 12% less HP.',
+    blurb: 'Arc-Light is equal parts support and assault, Arc-Light also has drift core installed by default and can equip a second gadget',
     accent: '#FFD23F',
     mods: {
       ...NEUTRAL_RIG_MODS,
@@ -5271,11 +5271,11 @@ export const RIG_IDENTITIES: Record<RigId, RigIdentity> = {
   RED: {
     id: 'RED',
     name: 'HELLFORGE',
-    role: 'FIREPOWER / SUSTAINED BURN',
+    role: 'CONTROL > FIREPOWER > DOMINATE',
     classTag: 'GUNNER',
     specialty: 'Sustained twin-cannon damage and lingering burn',
     stats: { hull: 2, speed: 4, firepower: 5, utility: 3 },
-    blurb: 'Twin-linked auto cannons [Q] pour out of both barrels at once, building charge for the Execution Volley [V]. +12% speed, +18% damage — glass jaw, 20% less HP.',
+    blurb: 'Hell-Forge is a veteran in combat and has destroyed more enemy units than any rig in recorded history, Hell-Forge has increased fire-power and is capable of massive damage output.',
     accent: '#FF5A5A',
     mods: {
       ...NEUTRAL_RIG_MODS,
@@ -5918,8 +5918,8 @@ export const RIG_IDENTITIES: Record<RigId, RigIdentity> = {
       speedMult: 0.9,
       mastodon: {
         primaryFireRateHz: 2.7, primaryDamage: 66, primaryRange: 980, primarySpeed: 1480,
-        secondaryCooldownSec: 4.5, secondaryDamage: 220, secondaryPellets: 15, secondaryRange: 520, secondarySpreadDeg: 58, secondaryFalloffMin: 0.08,
-        warDrumsDurationSec: 7, warDrumsCooldownSec: 38, warDrumsPrimaryFireRateHz: 5.1, warDrumsShotgunRangeMult: 2,
+        secondaryCooldownSec: 4.2, secondaryDamage: 360, secondaryPellets: 18, secondaryRange: 760, secondarySpreadDeg: 68, secondaryFalloffMin: 0.25,
+        warDrumsDurationSec: 7, warDrumsCooldownSec: 38, warDrumsPrimaryFireRateHz: 5.1, warDrumsMaxPrimaryFireRateHz: 10.5, warDrumsShotgunRangeMult: 1.6,
         stampedeSpeedMult: 0.78, stampedeDistanceMult: 1.45, stampedeDamage: 220,
       },
     },

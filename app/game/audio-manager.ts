@@ -962,6 +962,44 @@ export class AudioManager {
     this.noiseVoice(t + 0.03, 1.0 + 0.9 * s, 0.28 * s + 0.1, 'lowpass', 700, 70, 0.5, this.verbIn, true);
   }
 
+  /** Heavy ordnance report: pressure crack, low body, restrained machinery,
+   * and a dark resonant tail. Variation is intentionally small so repeated
+   * fire reads as the same weapon without sounding sample-looped. */
+  private heavyReport(
+    t: number,
+    opts: {
+      bodyHz: number;
+      bodyDur: number;
+      bodyVol: number;
+      crackHz: number;
+      crackVol: number;
+      resonanceHz: number;
+      resonanceDur: number;
+      resonanceVol: number;
+      tailHz: number;
+      tailDur: number;
+      tailVol: number;
+      scatter?: boolean;
+    },
+  ) {
+    const body = opts.bodyHz * (0.985 + Math.random() * 0.03);
+    const crack = opts.crackHz * (0.94 + Math.random() * 0.12);
+    const resonance = opts.resonanceHz * (0.97 + Math.random() * 0.06);
+    const tail = opts.tailHz * (0.96 + Math.random() * 0.08);
+
+    // Pressure crack: filtered rather than a raw oscillator transient.
+    this.noiseVoice(t, 0.022 + Math.random() * 0.012, opts.crackVol, 'highpass', crack, crack, 0.8);
+    // Fixed-frequency sine body: weight without an arcade-style pitch drop.
+    this.oscVoice(t, 'sine', body, body, opts.bodyDur, opts.bodyVol);
+    // Brown filtered blast gives the shot a physical air-displacement layer.
+    this.noiseVoice(t, opts.bodyDur * 0.9, opts.bodyVol * 0.72, 'lowpass', 1700 + Math.random() * 500, 190, 0.55, null, true);
+    // Inharmonic plate resonance provides the metallic identity.
+    this.clang(t + 0.012 + Math.random() * 0.008, resonance, opts.resonanceDur, opts.resonanceVol);
+    if (opts.scatter) this.debris(t + 0.02, 0.08, 4, 0.035, 2400 + Math.random() * 900);
+    // Dark room tail keeps the report large without adding a bright arcade ring.
+    this.noiseVoice(t + 0.025, opts.tailDur, opts.tailVol, 'lowpass', tail, Math.max(70, tail * 0.16), 0.5, this.verbIn, true);
+  }
+
   /** Device vibration (mobile) — throttled, silent when muted or unsupported. */
   private haptic(pattern: number | number[], delayS: number = 0) {
     if (this.muted || !this.hapticsEnabled || typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
@@ -1195,31 +1233,30 @@ export class AudioManager {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     if (weapon === 'MALICE') {
-      // MALICE — main-gun report. Supersonic crack, chest-caving concussion,
-      // blast body, breech ring, a rolling report off the arena walls and the
-      // spent casing hitting the deck.
-      this.noiseVoice(t, 0.028, 0.55, 'highpass', 2400, 2400, 0.7);
-      this.thump(t, 125, 36, 0.34, 0.85);
-      this.oscVoice(t, 'sawtooth', 70, 38, 0.26, 0.2);
-      this.noiseVoice(t, 0.38, 0.5, 'lowpass', 2600, 170, 0.6, null, true);
-      this.noiseVoice(t, 0.12, 0.2, 'bandpass', 1100, 600, 0.9);
-      this.clang(t + 0.012, 170, 0.3, 0.05);
-      this.noiseVoice(t + 0.03, 1.1, 0.32, 'lowpass', 900, 110, 0.5, this.verbIn, true);
-      this.clang(t + 0.34, 1750, 0.12, 0.02);
+      // MALICE — main-gun report: pressure crack, low hull body, steel plate
+      // resonance, and a dark room tail. No square/saw voice or pitch sweep.
+      this.heavyReport(t, {
+        bodyHz: 76, bodyDur: 0.34, bodyVol: 0.72,
+        crackHz: 2450, crackVol: 0.5,
+        resonanceHz: 170 + Math.random() * 24, resonanceDur: 0.32, resonanceVol: 0.055,
+        tailHz: 900, tailDur: 1.1, tailVol: 0.28,
+      });
+      this.noiseVoice(t, 0.11, 0.16, 'bandpass', 1000 + Math.random() * 180, 620, 0.9);
+      this.clang(t + 0.34, 1650 + Math.random() * 180, 0.12, 0.018);
       this.haptic(22);
     } else {
-      // HELLSTORM — hull shotgun. Wide pellet blast over a thick low punch,
-      // pellet scatter, wall report, then the pump racks back and forward.
-      this.noiseVoice(t, 0.035, 0.5, 'bandpass', 2200, 1600, 0.6);
-      this.thump(t, 105, 34, 0.3, 0.9);
-      this.noiseVoice(t, 0.3, 0.55, 'lowpass', 3400, 240, 0.5, null, true);
-      this.noiseVoice(t, 0.16, 0.24, 'bandpass', 760, 380, 0.7);
-      this.debris(t + 0.02, 0.09, 6, 0.06, 3200);
-      this.noiseVoice(t + 0.03, 0.9, 0.3, 'lowpass', 1000, 120, 0.5, this.verbIn, true);
-      this.noiseVoice(t + 0.22, 0.03, 0.12, 'bandpass', 1500, 1200, 2);
-      this.clang(t + 0.22, 520, 0.06, 0.022);
-      this.noiseVoice(t + 0.3, 0.035, 0.14, 'bandpass', 1900, 1500, 2);
-      this.clang(t + 0.3, 640, 0.07, 0.026);
+      // HELLSTORM — hull shotgun: broad pressure, pellet scatter, receiver
+      // resonance, and a dark report tail. No square/saw voice or pitch sweep.
+      this.heavyReport(t, {
+        bodyHz: 84, bodyDur: 0.3, bodyVol: 0.78,
+        crackHz: 2150, crackVol: 0.43,
+        resonanceHz: 430 + Math.random() * 120, resonanceDur: 0.18, resonanceVol: 0.065,
+        tailHz: 980, tailDur: 0.9, tailVol: 0.27, scatter: true,
+      });
+      this.noiseVoice(t, 0.13, 0.2, 'bandpass', 760 + Math.random() * 100, 380, 0.7);
+      this.clang(t + 0.22, 500 + Math.random() * 70, 0.06, 0.022);
+      this.noiseVoice(t + 0.3, 0.035, 0.12, 'bandpass', 1900, 1500, 2);
+      this.clang(t + 0.3, 620 + Math.random() * 70, 0.07, 0.026);
       this.haptic(26);
     }
   }
@@ -1257,19 +1294,25 @@ export class AudioManager {
   playSargeSlugBuck() {
     if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;
-    this.thump(t, 145, 48, 0.12, 0.34);
-    this.noiseVoice(t, 0.085, 0.28, 'bandpass', 2600, 620, 1.1);
-    this.clang(t + 0.006, 940, 0.055, 0.035);
+    this.heavyReport(t, {
+      bodyHz: 112, bodyDur: 0.14, bodyVol: 0.34,
+      crackHz: 2600, crackVol: 0.25,
+      resonanceHz: 880 + Math.random() * 100, resonanceDur: 0.07, resonanceVol: 0.04,
+      tailHz: 700, tailDur: 0.34, tailVol: 0.09, scatter: true,
+    });
   }
 
   /** SARGE — heavy pump-action discharge and metallic receiver kick. */
   playSargePumpBlast() {
     if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;
-    this.thump(t, 110, 32, 0.22, 0.62);
-    this.noiseVoice(t, 0.14, 0.38, 'lowpass', 1800, 250, 0.8, null, true);
-    this.noiseVoice(t + 0.045, 0.07, 0.22, 'bandpass', 3400, 1600, 1.5);
-    this.clang(t + 0.02, 220, 0.11, 0.08);
+    this.heavyReport(t, {
+      bodyHz: 96, bodyDur: 0.22, bodyVol: 0.55,
+      crackHz: 1950, crackVol: 0.31,
+      resonanceHz: 210 + Math.random() * 35, resonanceDur: 0.13, resonanceVol: 0.075,
+      tailHz: 760, tailDur: 0.55, tailVol: 0.14,
+    });
+    this.noiseVoice(t + 0.045, 0.07, 0.18, 'bandpass', 3200, 1500, 1.5);
     this.haptic(24);
   }
 
@@ -1292,19 +1335,25 @@ export class AudioManager {
   playMastodonCannon(side: -1 | 1, rapid: boolean) {
     if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;
-    const root = side < 0 ? 76 : 91;
-    this.thump(t, root, root * 0.42, rapid ? 0.11 : 0.16, rapid ? 0.31 : 0.42);
-    this.noiseVoice(t, 0.075, 0.25, 'lowpass', 1200, 250, 0.9);
-    this.clang(t + 0.006, side < 0 ? 205 : 246, 0.07, 0.035);
+    const root = side < 0 ? 74 : 86;
+    this.heavyReport(t, {
+      bodyHz: root, bodyDur: rapid ? 0.12 : 0.17, bodyVol: rapid ? 0.3 : 0.4,
+      crackHz: 1450, crackVol: rapid ? 0.2 : 0.27,
+      resonanceHz: (side < 0 ? 190 : 230) + Math.random() * 28, resonanceDur: 0.09, resonanceVol: 0.04,
+      tailHz: 650, tailDur: rapid ? 0.35 : 0.5, tailVol: rapid ? 0.1 : 0.13,
+    });
   }
 
   playMastodonShotgun() {
     if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;
-    this.thump(t, 82, 24, 0.28, 0.72);
-    this.noiseVoice(t, 0.16, 0.32, 'lowpass', 1500, 180, 0.8, null, true);
-    this.noiseVoice(t + 0.015, 0.13, 0.2, 'bandpass', 2800, 700, 1.4);
-    this.clang(t + 0.025, 175, 0.16, 0.07);
+    this.heavyReport(t, {
+      bodyHz: 78, bodyDur: 0.28, bodyVol: 0.64,
+      crackHz: 2200, crackVol: 0.32,
+      resonanceHz: 165 + Math.random() * 32, resonanceDur: 0.17, resonanceVol: 0.065,
+      tailHz: 680, tailDur: 0.65, tailVol: 0.16, scatter: true,
+    });
+    this.noiseVoice(t + 0.015, 0.13, 0.18, 'bandpass', 2700, 700, 1.4);
     this.haptic(28);
   }
 
@@ -1641,9 +1690,15 @@ export class AudioManager {
   playEnemyDeath() {
     if (!this.ctx || !this.gate('enemyDeath', 0.03)) return;
     const t = this.ctx.currentTime;
-    // Hull cook-off: a medium detonation with the hull rupturing under it.
-    this.boom(t, 0.55);
-    this.clang(t + 0.02, 140 + Math.random() * 60, 0.4, 0.045);
+    // Hull cook-off: low pressure, filtered rupture, and irregular steel
+    // resonance. Kept separate from the larger explosion cue.
+    this.heavyReport(t, {
+      bodyHz: 68, bodyDur: 0.38, bodyVol: 0.48,
+      crackHz: 1750, crackVol: 0.3,
+      resonanceHz: 135 + Math.random() * 65, resonanceDur: 0.42, resonanceVol: 0.05,
+      tailHz: 520, tailDur: 0.9, tailVol: 0.2, scatter: true,
+    });
+    this.noiseVoice(t + 0.04, 0.22, 0.16, 'bandpass', 900, 240, 0.7);
     this.haptic(14);
   }
 
