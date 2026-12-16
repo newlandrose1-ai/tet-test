@@ -1570,6 +1570,12 @@ export const PARTICLE_PRESETS: Record<string, ParticlePreset> = {
     colors: ['#8899AA', '#667788', '#AABBCC', '#4A5568', '#CCDDEE'],
     sizeRange: [2, 6], speedRange: [100, 320], lifeRange: [0.3, 0.8], count: 15, gravity: 350,
   },
+  // Enemy death scrap — bright steel shards that arc toward the player like
+  // magnetized wreckage before fading. Cosmetic only; salvage economy is unchanged.
+  DEATH_SCRAP: {
+    colors: ['#E7F7FF', '#B8D5E3', '#7A96A5', '#FFD36A', '#5EE7FF', '#FFFFFF'],
+    sizeRange: [2, 6], speedRange: [150, 430], lifeRange: [0.55, 1.15], count: 18, gravity: 55,
+  },
   GLASS_SHATTER: {
     colors: ['#CCEEFF', '#AADDFF', '#FFFFFF', '#88CCEE', '#DDEEFF'],
     sizeRange: [1, 4], speedRange: [150, 450], lifeRange: [0.15, 0.5], count: 30, gravity: 200,

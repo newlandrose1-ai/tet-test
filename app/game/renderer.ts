@@ -421,11 +421,13 @@ export class Renderer {
   }
 
   // ---- PLAYER MODEL: live layers --------------------------------------------
-  // Image-space geometry of /player-model-malice.png (580×964, teeth at +y).
-  private static readonly PM_TREADS = [{ x0: 8, x1: 60 }, { x0: 436, x1: 488 }]; // outer track runs (hull-free)
-  private static readonly PM_TREAD_Y0 = 200;
-  private static readonly PM_TREAD_H = 725;
-  private static readonly PM_TREAD_PITCH = 32; // measured link pitch
+  // Image-space geometry of the active /player-model-malice.png (973×1617,
+  // teeth at +y). The supplied replacement keeps the original portrait frame,
+  // so all gameplay sizing, pivoting, rotation and hit feedback remain intact.
+  private static readonly PM_TREADS = [{ x0: 92, x1: 294 }, { x0: 681, x1: 882 }]; // outer track runs (hull-free)
+  private static readonly PM_TREAD_Y0 = 255;
+  private static readonly PM_TREAD_H = 1235;
+  private static readonly PM_TREAD_PITCH = 43; // measured link pitch
 
   /** Derive glow / silhouette / battle-damage layers from the sprite once on load. */
   private buildPlayerSpriteLayers(img: HTMLImageElement) {
@@ -5027,6 +5029,32 @@ export class Renderer {
       this.drawEnemyClassDetail(sx, sy, enemy, tank, eHpRatio);
     }
 
+    // METAL SHEEN — a restrained moving specular sweep keeps enemy hulls from
+    // reading as flat fills. Paint-only: it does not affect hitboxes or state.
+    if (enemy.type !== EnemyType.WRAITH && enemy.type !== EnemyType.DARK_MATTER) {
+      const phase = (this.time * 0.75 + enemy.id * 0.37) % 1;
+      const shine = Math.sin(phase * Math.PI * 2);
+      if (shine > 0.05) {
+        c.save();
+        c.translate(sx, sy);
+        c.rotate(enemy.angle);
+        c.globalCompositeOperation = 'screen';
+        c.globalAlpha = 0.08 + shine * 0.1;
+        c.strokeStyle = '#FFFFFF';
+        c.lineWidth = Math.max(1, enemy.radius * 0.06);
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(-enemy.radius * 0.78, -enemy.radius * 0.5);
+        c.lineTo(enemy.radius * 0.05, -enemy.radius * 0.72);
+        c.stroke();
+        c.fillStyle = '#D9FBFF';
+        c.beginPath();
+        c.arc(enemy.radius * 0.35, -enemy.radius * 0.42, Math.max(0.8, enemy.radius * 0.07), 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+      }
+    }
+
     // WRATH Phase 2 — burning enemies get a flickering orange-red fire overlay
     if (enemy.burning) {
       const flicker = 0.25 + Math.sin(this.time * 18 + enemy.id) * 0.15 + Math.sin(this.time * 31) * 0.1;
@@ -6224,7 +6252,32 @@ export class Renderer {
 
     // SWEEP O1 — hoist size*lifeRatio (was recomputed per branch) into one cached value.
     const pSize = p.size * lifeRatio;
-    if (p.rotation !== undefined) {
+    if (p.type === 'DEATH_SCRAP') {
+      const speed = Math.hypot(p.vx, p.vy) || 1;
+      const nx = p.vx / speed, ny = p.vy / speed;
+      c.save();
+      c.globalCompositeOperation = 'lighter';
+      c.shadowColor = p.color;
+      c.shadowBlur = 7 * lifeRatio;
+      c.strokeStyle = `rgba(210,242,255,${0.65 * lifeRatio})`;
+      c.lineWidth = Math.max(1, pSize * 0.45);
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(sx - nx * pSize * 4, sy - ny * pSize * 4);
+      c.lineTo(sx, sy);
+      c.stroke();
+      c.translate(sx, sy);
+      c.rotate(p.rotation ?? Math.atan2(p.vy, p.vx));
+      c.fillStyle = p.color;
+      c.beginPath();
+      c.moveTo(pSize * 1.9, 0);
+      c.lineTo(-pSize * 0.7, -pSize * 0.55);
+      c.lineTo(-pSize * 1.4, 0);
+      c.lineTo(-pSize * 0.7, pSize * 0.55);
+      c.closePath();
+      c.fill();
+      c.restore();
+    } else if (p.rotation !== undefined) {
       // Rotated shard/chunk particle
       // PERF SWEEP — setTransform instead of save/translate/rotate/restore: the renderer's
       // base transform is identity (world→screen is done in JS), so a direct matrix set +
@@ -11238,7 +11291,7 @@ export class Renderer {
   }
 
   /** SALVAGE MOTES: glowing collectible bits scattered from skirmish kills. */
-  drawSalvageMotes(motes: { x: number; y: number; value: number; born: number }[], now: number) {
+  drawSalvageMotes(motes: { x: number; y: number; vx?: number; vy?: number; value: number; born: number }[], now: number, _attractor?: { x: number; y: number }) {
     if (!motes.length) return;
     const c = this.ctx;
     const z = this.zoom;
@@ -11250,6 +11303,20 @@ export class Renderer {
       const fade = age > 13 ? Math.max(0, 1 - (age - 13) / 3) : 1;
       const tw = 0.7 + 0.3 * Math.sin(now * 8 + m.x * 0.05);
       const r = (3 + Math.min(3, m.value * 0.3)) * z;
+      const speed = Math.hypot(m.vx ?? 0, m.vy ?? 0);
+      if (speed > 80) {
+        const nx = (m.vx ?? 0) / speed, ny = (m.vy ?? 0) / speed;
+        c.save();
+        c.globalCompositeOperation = 'lighter';
+        c.strokeStyle = `rgba(255,238,176,${0.34 * fade * tw})`;
+        c.lineWidth = Math.max(1, r * 0.45);
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(sx - nx * r * 4, sy - ny * r * 4);
+        c.lineTo(sx, sy);
+        c.stroke();
+        c.restore();
+      }
       const glow = c.createRadialGradient(sx, sy, 0, sx, sy, r * 3);
       glow.addColorStop(0, `rgba(255,183,3,${0.55 * fade * tw})`);
       glow.addColorStop(1, 'rgba(255,183,3,0)');
@@ -11260,6 +11327,11 @@ export class Renderer {
       c.fillStyle = `rgba(255,224,130,${fade})`;
       c.beginPath();
       c.arc(sx, sy, r, 0, Math.PI * 2);
+      c.fill();
+      const glint = 0.5 + 0.5 * Math.sin(now * 12 + m.x * 0.03 + m.y * 0.02);
+      c.fillStyle = `rgba(255,255,240,${0.35 * fade * glint})`;
+      c.beginPath();
+      c.arc(sx - r * 0.28, sy - r * 0.28, Math.max(0.8, r * 0.28), 0, Math.PI * 2);
       c.fill();
     }
     c.restore();
