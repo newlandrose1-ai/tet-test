@@ -18,7 +18,7 @@ NGX is still a planned premium content layer, not a released game mode. The only
 
 ## Repository and branch handover
 
-- Latest upstream at the start of this update: `75c8742` (`origin/main`), four commits ahead of `51a5efa`. The primary checkout remains at `51a5efa`; the `ngx/fire-barrel` branch has been rebased on `75c8742`.
+- Latest upstream: `75c8742` (`origin/main`), four commits ahead of `51a5efa`. The primary `main` checkout has been fast-forwarded to `75c8742`, and `ngx/fire-barrel` has been rebased on that same upstream commit.
 - The handover document is kept with the NGX review branch. It does not modify game code.
 - Isolated worktree: `/home/ubuntu/tet-test-ngx-fire-barrel`, branch `ngx/fire-barrel`, based at `75c8742`.
 - The Fire Barrel implementation, reconciled candidate list, and this handover are committed and pushed to `origin/ngx/fire-barrel`. No integration to `main` or deployment is recorded.
