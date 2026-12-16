@@ -18448,6 +18448,7 @@ export class Renderer {
     accentHex: string, badge: string, info: KitInfo, altLine: string | undefined, t: number
   ) {
     const B = BLUEPRINT_THEME;
+    const panelAccent = this.blueprintAccent(accentHex, false, true);
     // panel body
     c.fillStyle = B.panelFill;
     this.roundRect(c, r.x, r.y, r.w, r.h, 6); c.fill();
@@ -18462,7 +18463,7 @@ export class Renderer {
     const nameSz = Math.max(15, Math.min(r.w * 0.06, 26));
     c.textAlign = 'left'; c.textBaseline = 'middle';
     c.font = `${nameSz * 1.15}px ${B.displayFont}`;
-    c.fillStyle = accentHex;
+    c.fillStyle = panelAccent;
     c.fillText(icon, r.x + pad, y);
     const nameX = r.x + pad + nameSz * 1.7;
     c.font = `700 ${nameSz}px ${B.displayFont}`;
@@ -18474,7 +18475,7 @@ export class Renderer {
       const bw = c.measureText(badge).width + 16;
       c.fillStyle = `rgba(${B.green},0.14)`;
       this.roundRect(c, r.x + r.w - pad - bw, y - nameSz * 0.42, bw, nameSz * 0.84, 3); c.fill();
-      c.fillStyle = accentHex; c.textAlign = 'center';
+      c.fillStyle = panelAccent; c.textAlign = 'center';
       c.fillText(badge, r.x + r.w - pad - bw / 2, y + 1);
       c.textAlign = 'left';
     }
@@ -18498,7 +18499,7 @@ export class Renderer {
     for (const [label, textBody] of sections) {
       c.textAlign = 'left';
       c.font = `700 ${labelSz}px ${B.monoFont}`;
-      c.fillStyle = accentHex;
+      c.fillStyle = panelAccent;
       this.drawSpacedText(c, label, r.x + pad, y + labelSz, labelSz * 0.12, 'left');
       y += labelSz * 1.5;
       c.font = `${bodySz}px ${B.displayFont}`;
@@ -18708,6 +18709,17 @@ export class Renderer {
     c.stroke();
   }
 
+  /** Collapse vivid catalog colours into the Workshop's restrained survey-plate palette. */
+  private blueprintAccent(source: string, selected: boolean, hovered: boolean): string {
+    if (selected) return BLUEPRINT_THEME.amber;
+    if (hovered) return BLUEPRINT_THEME.greenHex;
+    const rgb = source.replace('#', '').match(/.{2}/g)?.map(v => parseInt(v, 16)) ?? [57, 255, 138];
+    const [red, green, blue] = rgb;
+    // Ordnance danger remains legible, but is kept dim and dusty rather than neon.
+    if (red > green * 1.15 && red > blue * 1.2) return '#B85A55';
+    return '#79B894';
+  }
+
   /** Blueprint spec card used for ordnance + gadgets. */
   private drawBlueprintCard(
     c: CanvasRenderingContext2D, r: Rect,
@@ -18717,7 +18729,11 @@ export class Renderer {
   ) {
     const B = BLUEPRINT_THEME;
     const accentRgb = this.hexToRgb(o.accent);
-    const accent = o.accent;
+    // Catalog colours identify the item, but should not turn the Arsenal into
+    // a rainbow. Keep the system language steel + phosphor; reserve amber for
+    // selected/equipped states and a restrained red only for danger identity.
+    const accent = this.blueprintAccent(o.accent, o.selected, o.hovered);
+    const accentRgbMuted = this.hexToRgb(accent);
 
     // ---- Card body (matched to the TEETH doctrine-card tone) ----
     c.fillStyle = o.selected ? 'rgba(20,26,20,0.96)' : o.hovered ? 'rgba(14,20,16,0.95)' : 'rgba(6,10,8,0.9)';
@@ -18725,7 +18741,7 @@ export class Renderer {
     // Border + selection glow
     c.save();
     if (o.selected) { c.shadowColor = accent; c.shadowBlur = 20; }
-    else if (o.hovered) { c.shadowColor = `rgba(${accentRgb},0.5)`; c.shadowBlur = 8; }
+    else if (o.hovered) { c.shadowColor = `rgba(${accentRgbMuted},0.5)`; c.shadowBlur = 8; }
     c.lineWidth = o.selected ? 3 : o.hovered ? 2 : 1;
     c.strokeStyle = (o.selected || o.hovered)
       ? accent
@@ -18752,8 +18768,8 @@ export class Renderer {
       // icon disc
       c.beginPath();
       c.arc(tDisc, tCy, tIcon * 0.72, 0, Math.PI * 2);
-      c.fillStyle = `rgba(${accentRgb},0.12)`; c.fill();
-      c.strokeStyle = `rgba(${accentRgb},${o.locked ? 0.35 : 0.6})`; c.lineWidth = 1; c.stroke();
+      c.fillStyle = `rgba(${accentRgbMuted},0.12)`; c.fill();
+      c.strokeStyle = `rgba(${accentRgbMuted},${o.locked ? 0.35 : 0.6})`; c.lineWidth = 1; c.stroke();
       c.font = `${tIcon}px ${B.displayFont}`;
       c.textAlign = 'center'; c.textBaseline = 'middle';
       c.globalAlpha = o.locked ? 0.5 : 1;
@@ -18816,9 +18832,9 @@ export class Renderer {
     const idisc = r.x + pad + iconSz * 0.7;
     c.beginPath();
     c.arc(idisc, cyIcon, iconSz * 0.72, 0, Math.PI * 2);
-    c.fillStyle = `rgba(${accentRgb},0.12)`;
+    c.fillStyle = `rgba(${accentRgbMuted},0.12)`;
     c.fill();
-    c.strokeStyle = `rgba(${accentRgb},${o.locked ? 0.35 : 0.6})`;
+    c.strokeStyle = `rgba(${accentRgbMuted},${o.locked ? 0.35 : 0.6})`;
     c.lineWidth = 1;
     c.stroke();
     c.font = `${iconSz}px ${B.displayFont}`;
@@ -18902,8 +18918,10 @@ export class Renderer {
     const B = BLUEPRINT_THEME;
     const ord = ORDNANCE_CATALOG.find(o => o.type === profile.equippedPowerWeapon) ?? ORDNANCE_CATALOG[0];
     const gad = GADGET_CATALOG.find(g => g.type === profile.equippedGadget) ?? GADGET_CATALOG[0];
-    const ordRgb = this.hexToRgb(ord.color);
-    const gadRgb = this.hexToRgb(gad.color);
+    const ordAccent = this.blueprintAccent(ord.color, false, false);
+    const gadAccent = BLUEPRINT_THEME.cyan;
+    const ordRgb = this.hexToRgb(ordAccent);
+    const gadRgb = this.hexToRgb(gadAccent);
     const flash = forge.confirmTimer > 0 ? Math.max(0, forge.confirmTimer / 0.5) : 0;
 
     c.save();
@@ -18944,20 +18962,33 @@ export class Renderer {
     c.strokeStyle = `rgba(${B.green},0.5)`; c.lineWidth = 1;
     c.beginPath(); c.moveTo(r.x + 2, sweepY); c.lineTo(r.x + r.w - 2, sweepY); c.stroke();
 
-    // ---- wireframe tank (orthographic top-down) ----
+    // ---- player tank wireframe (top-down) ----
+    // The silhouette deliberately follows the live player model: broad twin
+    // treads, a tapered central hull, rear engine deck, turret ring and a long
+    // forward cannon. It reads as a tank first, not as an abstract blueprint.
     c.translate(cx, cyc);
-    const hullW = unit * 0.62, hullH = unit * 0.92;
-    const treadW = unit * 0.2;
+    const hullW = unit * 0.68, hullH = unit * 0.84;
+    const treadW = unit * 0.19;
+    const treadGap = unit * 0.04;
     c.lineJoin = 'round';
-    // treads
-    c.strokeStyle = `rgba(${B.green},0.8)`; c.lineWidth = 1.5;
+    c.lineCap = 'round';
+    // Soft ghost plate gives the laser lines a little depth without becoming a
+    // filled cartoon model.
+    c.fillStyle = 'rgba(22,52,35,0.2)';
+    c.beginPath();
+    c.moveTo(-hullW * 0.34, -hullH * 0.5); c.lineTo(hullW * 0.34, -hullH * 0.5);
+    c.lineTo(hullW * 0.5, -hullH * 0.3); c.lineTo(hullW * 0.5, hullH * 0.37);
+    c.lineTo(hullW * 0.3, hullH * 0.5); c.lineTo(-hullW * 0.3, hullH * 0.5);
+    c.lineTo(-hullW * 0.5, hullH * 0.37); c.lineTo(-hullW * 0.5, -hullH * 0.3);
+    c.closePath(); c.fill();
+    // treads: long armored blocks with repeated cleats
+    c.strokeStyle = `rgba(${B.green},0.78)`; c.lineWidth = 1.6;
     for (const sgn of [-1, 1]) {
-      const tx = sgn * (hullW / 2 + treadW / 2) + (sgn * -treadW * 0.05);
-      this.roundRect(c, tx - treadW / 2, -hullH / 2, treadW, hullH, 4);
+      const tx = sgn * (hullW / 2 + treadW / 2 + treadGap);
+      this.roundRect(c, tx - treadW / 2, -hullH / 2, treadW, hullH, 5);
       c.stroke();
-      // tread rungs
       c.strokeStyle = `rgba(${B.green},0.4)`; c.lineWidth = 1;
-      const rungs = 9;
+      const rungs = 10;
       c.beginPath();
       for (let i = 1; i < rungs; i++) {
         const yy = -hullH / 2 + (hullH / rungs) * i;
@@ -18965,32 +18996,54 @@ export class Renderer {
       }
       c.stroke();
       c.strokeStyle = `rgba(${B.green},0.8)`; c.lineWidth = 1.5;
+      c.beginPath();
+      c.arc(tx, -hullH * 0.35, treadW * 0.23, 0, Math.PI * 2);
+      c.arc(tx, hullH * 0.34, treadW * 0.23, 0, Math.PI * 2); c.stroke();
     }
-    // hull
+    // tapered hull and sloped glacis
     c.strokeStyle = B.greenHex;
     c.shadowColor = B.greenGlow; c.shadowBlur = 8;
     c.lineWidth = 2;
-    this.roundRect(c, -hullW / 2, -hullH / 2, hullW, hullH, 6);
+    c.beginPath();
+    c.moveTo(-hullW * 0.32, -hullH * 0.5);
+    c.lineTo(hullW * 0.32, -hullH * 0.5);
+    c.lineTo(hullW * 0.47, -hullH * 0.28);
+    c.lineTo(hullW * 0.43, hullH * 0.28);
+    c.lineTo(hullW * 0.27, hullH * 0.5);
+    c.lineTo(-hullW * 0.27, hullH * 0.5);
+    c.lineTo(-hullW * 0.43, hullH * 0.28);
+    c.lineTo(-hullW * 0.47, -hullH * 0.28);
+    c.closePath();
     c.stroke();
     c.shadowBlur = 0;
-    // hull centre line + rivets
+    // armor seams and rear engine deck
     c.strokeStyle = `rgba(${B.green},0.3)`; c.lineWidth = 1;
-    c.beginPath(); c.moveTo(0, -hullH / 2); c.lineTo(0, hullH / 2); c.stroke();
-    // turret ring (gadget-tinted)
-    const turR = unit * 0.3;
+    c.beginPath(); c.moveTo(0, -hullH * 0.48); c.lineTo(0, hullH * 0.48);
+    c.moveTo(-hullW * 0.38, hullH * 0.26); c.lineTo(hullW * 0.38, hullH * 0.26); c.stroke();
+    c.strokeStyle = `rgba(${B.green},0.55)`;
+    for (const ex of [-1, 1]) {
+      this.roundRect(c, ex * hullW * 0.17 - unit * 0.045, hullH * 0.29, unit * 0.09, hullH * 0.13, 2); c.stroke();
+    }
+    // turret ring + angular turret cheeks
+    const turR = unit * 0.27;
     c.strokeStyle = `rgba(${gadRgb},0.9)`; c.lineWidth = 1.8;
     c.shadowColor = `rgba(${gadRgb},0.5)`; c.shadowBlur = 10;
     c.beginPath(); c.arc(0, 0, turR, 0, Math.PI * 2); c.stroke();
     c.shadowBlur = 0;
     c.strokeStyle = `rgba(${gadRgb},0.45)`; c.lineWidth = 1;
     c.beginPath(); c.arc(0, 0, turR * 0.62, 0, Math.PI * 2); c.stroke();
-    // barrel (ordnance-tinted) pointing up
-    const barL = unit * 0.72, barW2 = unit * 0.1;
+    c.beginPath();
+    c.moveTo(-turR * 0.78, turR * 0.42); c.lineTo(-turR * 0.55, turR * 0.84);
+    c.lineTo(turR * 0.55, turR * 0.84); c.lineTo(turR * 0.78, turR * 0.42); c.stroke();
+    // long forward barrel and muzzle brake
+    const barL = unit * 0.72, barW2 = unit * 0.095;
     c.fillStyle = `rgba(${ordRgb},0.16)`;
     c.strokeStyle = `rgba(${ordRgb},0.95)`; c.lineWidth = 2;
     c.shadowColor = `rgba(${ordRgb},0.55)`; c.shadowBlur = 10;
-    this.roundRect(c, -barW2 / 2, -turR - barL, barW2, barL + turR * 0.4, 3);
+    this.roundRect(c, -barW2 / 2, -turR - barL, barW2, barL + turR * 0.45, 2);
     c.fill(); c.stroke();
+    c.lineWidth = 1;
+    c.beginPath(); c.moveTo(-barW2 * 0.85, -turR - barL * 0.82); c.lineTo(barW2 * 0.85, -turR - barL * 0.82); c.stroke();
     // muzzle glow (pulses; flares on confirm)
     const mpulse = 0.5 + 0.5 * Math.sin(t * 3);
     c.fillStyle = `rgba(${ordRgb},${0.4 + mpulse * 0.3 + flash * 0.3})`;
@@ -18999,18 +19052,18 @@ export class Renderer {
     // ordnance icon on the turret
     c.font = `${turR * 0.9}px ${B.displayFont}`;
     c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillStyle = ord.color;
+    c.fillStyle = ordAccent;
     c.fillText(ord.icon, 0, 1);
     c.restore(); // end clip + translate
 
     // ---- leader-line callouts (drawn in panel space) ----
     // ORDNANCE callout (upper-left)
     const ordAnchor = { x: cx - unit * 0.05, y: cyc - unit * 0.62 };
-    this.drawCallout(c, r, ordAnchor, 'left', innerY, 'ORDNANCE', ord.name, ord.icon, ord.color,
+    this.drawCallout(c, r, ordAnchor, 'left', innerY, 'ORDNANCE', ord.name, ord.icon, ordAccent,
       ord.endgameLocked ? 'SEALED' : 'ARMED', flash);
     // GADGET callout (lower-right)
     this.drawCallout(c, r, { x: cx + unit * 0.28, y: cyc + unit * 0.05 }, 'right', innerY,
-      'FIELD GADGET', gad.name, gad.icon, gad.color, gad.keyHint, 0);
+      'FIELD GADGET', gad.name, gad.icon, gadAccent, gad.keyHint, 0);
 
     // ---- module readout strip (bottom) ----
     const stripY = r.y + r.h * 0.82;
@@ -19081,9 +19134,9 @@ export class Renderer {
   ) {
     const B = BLUEPRINT_THEME;
     const cells = [
-      { k: 'ORDNANCE', v: ord.name, col: ord.color },
+      { k: 'ORDNANCE', v: ord.name, col: this.blueprintAccent(ord.color, false, false) },
       { k: 'RARITY', v: ord.rarity, col: B.greenHex },
-      { k: 'GADGET', v: gad.name, col: gad.color },
+      { k: 'GADGET', v: gad.name, col: BLUEPRINT_THEME.cyan },
       { k: 'CONTROL', v: gad.keyHint, col: B.cyan },
     ];
     const cw = w / cells.length;
