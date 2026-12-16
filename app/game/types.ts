@@ -1245,7 +1245,7 @@ export interface Bullet {
 }
 
 // ===== Phase 35 — Environmental Clutter =====
-export type ClutterType = 'CRATE' | 'BARREL' | 'PILLAR' | 'PIPE' | 'DEBRIS' | 'TIRE_STACK' | 'CONTAINER';
+export type ClutterType = 'CRATE' | 'BARREL' | 'FIRE_BARREL' | 'PILLAR' | 'PIPE' | 'DEBRIS' | 'TIRE_STACK' | 'CONTAINER';
 export interface ClutterProp {
   id: number;
   x: number;
@@ -1259,6 +1259,7 @@ export interface ClutterProp {
   damagePhase: number; // 0=pristine, 1=cracked, 2=destroyed
   angle: number;       // slight rotation for visual variety
   lastHitTime?: number; // gameTime of last damage (hit-flash)
+  burstTriggered?: boolean; // Fire Barrel: exactly-once destruction burst guard
 }
 
 export interface DestructibleWall {

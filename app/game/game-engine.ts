@@ -33,6 +33,13 @@ import {
   SalvageMote, SkirmishBankPoint,
   KEY_FRAGMENT_META, KEY_FRAGMENT_ORDER, KeyFragmentId,
 } from './types';
+import {
+  advanceFirePatch, claimFireBarrelBurst, createFirePatch, getFireBarrelTargets,
+  retainActiveFirePatches, shouldSpawnFireBarrel,
+  FIRE_BARREL_BLAST_DAMAGE, FIRE_BARREL_BLAST_RADIUS,
+  FIRE_BARREL_FIRE_TICK_DAMAGE,
+} from './fire-barrel';
+import type { FirePatch, MatchMode } from './fire-barrel';
 import { GAME_CONSTANTS as GC, PARTICLE_PRESETS, UI_THEME, DAMAGE_MODIFIERS, DIFFICULTY_PROFILES, DifficultyProfile, WEAPON_MODS, SIGIL_DEFS, ENEMY_ARCHETYPES, sigilTargetForLevel, sigilPenaltyMult, sigilBoonMult, PIN_DEFS, CAMPAIGN_DAYS, HANGAR, ORDNANCE_CATALOG, BITE_DOCTRINES, BITE_DOCTRINE_ORDER, NEUTRAL_BITE_MODS, CRUSH_TARGET_TYPES, BiteDoctrineId, BiteDoctrineMods, GADGET_CATALOG, GADGET_TUNING, RIG_IDENTITIES, NEUTRAL_RIG_MODS, RigMods, RigId, RIG_ORDER, RigStatKey, TEETH, BAILEY_NAME_VARIANTS, MegaBuffId, MegaBuff, BLACK_MEGA_BUFFS, BOSS_SIGILS, SHOTGUN_AMMO_CATALOG, CANNON_ATTACHMENTS, CANNON_TIER_COST, pickArenaVisual, PROFILE_SKILLS, PROFILE_SKILLS_TOTAL_RANKS, ORDNANCE_MODIFIERS, WEAPON_VISUALS, SKIRMISH_TIERS, APEX_SPECS, apexSpecCost, ENCOUNTER_PACING, TEETH_INTENSITY, TeethIntensity, DEPLOY_MISSION_PACING } from './asset-config';
 import { loadSkirmishMap } from './map-loader';
 import { CircleResolver, SpatialHash, propRadius, circleOverlapsRect, segmentRectT, segmentCircleT, SEAM_STEP_TOL } from './collision';
@@ -532,6 +539,10 @@ export class GameEngine {
 
   // ===== Phase 35 — Environmental Clutter =====
   clutter: ClutterProp[] = [];
+  private firePatches: FirePatch[] = [];
+  // A run starts in STANDARD mode; the future NGX launch path must opt in
+  // explicitly before its arena is created. No store/entitlement logic here.
+  private matchMode: MatchMode = 'STANDARD';
 
   // ===== SKIRMISH MODE (Phase 1) =====
   // When active, the run plays out in the open WorldTopology instead of the
@@ -1118,6 +1129,11 @@ export class GameEngine {
     this.quality = loadQuality();
     this.effectiveQuality = this.quality;
     this.renderer.setQuality(this.effectiveQuality);
+  }
+
+  /** Set the mode for the next arena setup. Existing flows remain STANDARD. */
+  public setMatchMode(mode: MatchMode) {
+    this.matchMode = mode === 'NGX' ? 'NGX' : 'STANDARD';
   }
 
   // QUALITY — the user's chosen graphics ceiling (persisted, shown in Settings).
@@ -6694,6 +6710,7 @@ export class GameEngine {
     if (this.chompCooldown > 0) this.chompCooldown -= this.realDt;
     if (this.latchCooldown > 0) this.latchCooldown -= this.realDt; // Build 3
 
+    this.updateFirePatches(dt);
     this.updatePlayer(dt);
     this.updatePlayerTank(dt);
     this.checkChompTrigger();
@@ -21779,6 +21796,7 @@ export class GameEngine {
   // Scatter destructible props across the arena for visual chaos + tactical destruction.
   private spawnArenaClutter() {
     this.clutter = [];
+    this.firePatches = [];
     const margin = GC.CLUTTER_SPAWN_MARGIN;
     const exclusion = GC.CLUTTER_CENTER_EXCLUSION;
     const cx = this.worldW / 2;
@@ -21821,6 +21839,37 @@ export class GameEngine {
         break;
       }
     }
+    this.spawnNgxFireBarrel();
+  }
+
+  /** Place one visibly distinct Fire Barrel only in an explicitly NGX-mode arena. */
+  private spawnNgxFireBarrel() {
+    if (!shouldSpawnFireBarrel(this.matchMode)) return;
+    const margin = GC.CLUTTER_SPAWN_MARGIN;
+    const exclusion = GC.CLUTTER_CENTER_EXCLUSION;
+    const cx = this.worldW / 2, cy = this.worldH / 2;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const size = GC.CLUTTER_MIN_SIZE + Math.random() * (GC.CLUTTER_MAX_SIZE - GC.CLUTTER_MIN_SIZE);
+      const x = margin + Math.random() * (this.worldW - margin * 2);
+      const y = margin + Math.random() * (this.worldH - margin * 2);
+      const px = x + size / 2, py = y + size / 2;
+      const dcx = px - cx, dcy = py - cy;
+      if (dcx * dcx + dcy * dcy < exclusion * exclusion) continue;
+      if (Math.hypot(px - this.player.x, py - this.player.y) < this.player.radius + size + 80) continue;
+      const overlapsWall = this.walls.some((w) => w.alive && px + size / 2 > w.x && px - size / 2 < w.x + w.width
+        && py + size / 2 > w.y && py - size / 2 < w.y + w.height);
+      if (overlapsWall) continue;
+      const overlapsProp = this.clutter.some((cl) => cl.alive
+        && Math.hypot(px - (cl.x + cl.width / 2), py - (cl.y + cl.height / 2)) < size / 2 + propRadius(cl));
+      if (overlapsProp) continue;
+      this.clutter.push({
+        id: this.nextId(), x, y, width: size, height: size * 0.86,
+        hp: GC.CLUTTER_HP_LIGHT, maxHp: GC.CLUTTER_HP_LIGHT,
+        clutterType: 'FIRE_BARREL', alive: true, damagePhase: 0,
+        angle: (Math.random() - 0.5) * 0.16, burstTriggered: false,
+      });
+      return;
+    }
   }
 
   /** Damage a clutter prop. If destroyed, spawn debris particles + score bonus. */
@@ -21833,7 +21882,9 @@ export class GameEngine {
       c.alive = false;
       const ccx = c.x + c.width / 2, ccy = c.y + c.height / 2;
       this.addPitScore(this.diffScore(GC.CLUTTER_SCORE_BONUS));
-      if (c.clutterType === 'BARREL') {
+      if (c.clutterType === 'FIRE_BARREL') {
+        if (claimFireBarrelBurst(c)) this.explodeFireBarrel(ccx, ccy);
+      } else if (c.clutterType === 'BARREL') {
         // Explosive barrels detonate in an area blast. Caught in another blast?
         // Its fuse cooks off a beat later — chains roll instead of popping at once.
         if (this.blastDepth > 0) this.queueBlast('barrel', ccx, ccy);
@@ -21849,6 +21900,52 @@ export class GameEngine {
         }
       }
     }
+  }
+
+  /** NGX Fire Barrel: one moderate burst plus a four-second area-denial patch. */
+  private explodeFireBarrel(x: number, y: number) {
+    this.noteBlast();
+    this.spawnParticlesAt(x, y, 'METEOR_IMPACT');
+    this.spawnParticlesAt(x, y, 'HELLSTORM_SMOKE');
+    this.spawnMuzzleLight(x, y, FIRE_BARREL_BLAST_RADIUS * 1.25, 0.22, [255, 105, 38]);
+    this.triggerShake(5, 0.12);
+    this.spawnImpactMark(x, y, 'SCORCH');
+    this.audio.playExplosion();
+
+    for (const enemy of getFireBarrelTargets(x, y, FIRE_BARREL_BLAST_RADIUS, this.enemies)) {
+      this.applyEnemyDamage(enemy, FIRE_BARREL_BLAST_DAMAGE);
+      enemy.hitFlashTimer = GC.HIT_FLASH_DURATION;
+      if (enemy.hp <= 0) this.creditEnemyKill(enemy);
+      else this.spawnDamageNumber(enemy.x, enemy.y - enemy.radius, FIRE_BARREL_BLAST_DAMAGE, true, false);
+    }
+    const player = this.player;
+    if (player.alive && !player.iFrames
+      && getFireBarrelTargets(x, y, FIRE_BARREL_BLAST_RADIUS, [player]).length > 0) {
+      this.damagePlayer(FIRE_BARREL_BLAST_DAMAGE);
+    }
+    this.firePatches.push(createFirePatch(x, y));
+  }
+
+  /** Advance the lingering fire and apply each elapsed tick to all tanks in-zone. */
+  private updateFirePatches(dt: number) {
+    if (this.firePatches.length === 0) return;
+    for (const patch of this.firePatches) {
+      const ticks = advanceFirePatch(patch, dt);
+      for (let tick = 0; tick < ticks; tick++) {
+        for (const enemy of getFireBarrelTargets(patch.x, patch.y, patch.radius, this.enemies)) {
+          this.applyEnemyDamage(enemy, FIRE_BARREL_FIRE_TICK_DAMAGE);
+          enemy.hitFlashTimer = GC.HIT_FLASH_DURATION;
+          if (enemy.hp <= 0) this.creditEnemyKill(enemy);
+          else this.spawnDamageNumber(enemy.x, enemy.y - enemy.radius, FIRE_BARREL_FIRE_TICK_DAMAGE, true, false);
+        }
+        const player = this.player;
+        if (player.alive && !player.iFrames
+          && getFireBarrelTargets(patch.x, patch.y, patch.radius, [player]).length > 0) {
+          this.damagePlayer(FIRE_BARREL_FIRE_TICK_DAMAGE);
+        }
+      }
+    }
+    this.firePatches = retainActiveFirePatches(this.firePatches);
   }
 
   /** Detonate an explosive barrel: area damage to enemies + the player, chain-
@@ -24847,6 +24944,7 @@ export class GameEngine {
     switch (t) {
       case 'CRATE': return MaterialType.WOOD;
       case 'BARREL': return MaterialType.METAL;
+      case 'FIRE_BARREL': return MaterialType.EXPLOSIVE;
       case 'PIPE': return MaterialType.METAL;
       case 'PILLAR': return MaterialType.CONCRETE;
       case 'CONTAINER': return MaterialType.METAL;
@@ -25906,6 +26004,9 @@ export class GameEngine {
       }
     }
     // Phase 35 — Environmental clutter (on the floor, beneath entities)
+    for (const patch of this.firePatches) {
+      if (r.isOnScreen(patch.x, patch.y, patch.radius * 2)) r.drawFirePatch(patch, this.gameTime);
+    }
     for (const cl of this.clutter) {
       if (cl.alive && r.isOnScreen(cl.x + cl.width * 0.5, cl.y + cl.height * 0.5, propRadius(cl) * 2)) { // Session 78: cull on centre (was top-left)
         r.drawClutter(cl);

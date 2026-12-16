@@ -15,6 +15,7 @@ export const ENV_THEME = {
   props: {
     CRATE: { fill: '#5A3A1A', stroke: '#3D2510', accent: '#7A5020' },
     BARREL: { fill: '#6E4A18', stroke: '#3A2408', accent: '#FF7A18' },
+    FIRE_BARREL: { fill: '#6A2418', stroke: '#35120E', accent: '#FF5428' },
     PILLAR: { fill: '#6B6B6B', stroke: '#3A3A3A', accent: '#888888' },
     PIPE: { fill: '#556B6B', stroke: '#334444', accent: '#44AA88' },
     DEBRIS: { fill: '#3A3530', stroke: '#222018', accent: '#665840' },
