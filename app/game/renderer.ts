@@ -255,6 +255,10 @@ export class Renderer {
   // Player exhaust plume (juice-fx PlayerExhaust) — fed + drawn in drawPlayer,
   // behind the hull. Quality particleMult trims emission on weaker machines.
   private playerExhaust = new PlayerExhaust();
+  // Validated transparent enemy skins. Procedural class details remain the
+  // fallback for types whose art has not passed the alpha/halo review yet.
+  private enemySprites = new Map<EnemyType, HTMLImageElement>();
+  private enemySpriteLoaded = new Set<EnemyType>();
   private _treadPhaseL = 0;
   private _treadPhaseR = 0;
   private _treadLastT = -1;
@@ -277,7 +281,9 @@ export class Renderer {
       img.src = 'menu-background-malice.png';
       this.menuBgImage = img;
 
-      // Player model sprite
+      // Player model sprite. The clean derivative removes only near-transparent
+      // matte/fringe pixels from the supplied art; keeping the source untouched
+      // prevents dark halos when the model is rotated and scaled on the canvas.
       const psprite = new Image();
       psprite.onload = () => {
         this.playerSpriteLoaded = true;
@@ -285,8 +291,22 @@ export class Renderer {
         this.playerSpriteH = psprite.naturalHeight || 1;
         try { this.buildPlayerSpriteLayers(psprite); } catch (err) { console.error('[renderer] player model layers failed', err); }
       };
-      psprite.src = 'player-model-malice.png';
+      psprite.src = 'player-model-malice-clean.png';
       this.playerSprite = psprite;
+
+      const enemySpritePaths: Partial<Record<EnemyType, string>> = {
+        [EnemyType.FODDER]: 'enemies/fodder.png',
+        [EnemyType.STINGER]: 'enemies/stinger.png',
+        [EnemyType.ARTILLERY]: 'enemies/artillery.png',
+        [EnemyType.WRAITH]: 'enemies/wraith.png',
+      };
+      for (const [typeKey, path] of Object.entries(enemySpritePaths)) {
+        const type = typeKey as EnemyType;
+        const sprite = new Image();
+        sprite.onload = () => this.enemySpriteLoaded.add(type);
+        sprite.src = path!;
+        this.enemySprites.set(type, sprite);
+      }
     }
   }
 
@@ -4854,6 +4874,39 @@ export class Renderer {
     c.restore();
   }
 
+  /**
+   * Draw one of the reviewed transparent enemy models. The source art faces
+   * upward; the game convention faces right at angle 0, hence the quarter-turn.
+   * Returning false keeps the procedural renderer available while an image is
+   * still loading (or if a future asset fails to load).
+   */
+  private drawEnemySprite(sx: number, sy: number, enemy: Enemy): boolean {
+    const sprite = this.enemySprites.get(enemy.type);
+    if (!sprite || !this.enemySpriteLoaded.has(enemy.type)) return false;
+
+    const iw = sprite.naturalWidth || sprite.width;
+    const ih = sprite.naturalHeight || sprite.height;
+    if (!iw || !ih) return false;
+
+    const c = this.ctx;
+    // Keep the long axis close to the established procedural silhouette. This
+    // deliberately uses no shadow, matte, or compositing glow: the PNG alpha
+    // edge is the only outer edge so transparent art cannot acquire a halo.
+    const scale = (enemy.radius * 2.8) / Math.max(iw, ih);
+    const dw = iw * scale;
+    const dh = ih * scale;
+    c.save();
+    c.translate(sx, sy);
+    c.rotate(enemy.angle + Math.PI / 2);
+    c.globalCompositeOperation = 'source-over';
+    c.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in c) c.imageSmoothingQuality = 'high';
+    c.filter = enemy.hitFlashTimer > 0 ? 'brightness(2.5)' : 'none';
+    c.drawImage(sprite, -dw / 2, -dh / 2, dw, dh);
+    c.restore();
+    return true;
+  }
+
   drawEnemy(enemy: Enemy) {
     const c = this.ctx;
     const [sx, sy] = this.worldToScreen(enemy.x, enemy.y);
@@ -5036,6 +5089,9 @@ export class Renderer {
     if (enemy.type === EnemyType.DARK_MATTER) {
       // DARK MATTER owns a bespoke stealth-hull draw path (no shared chassis, no maw).
       this.drawDarkMatterHull(sx, sy, enemy, eHpRatio);
+    } else if (this.drawEnemySprite(sx, sy, enemy)) {
+      // The reviewed sprite already contains the complete enemy silhouette;
+      // keep the external telegraphs and post-body damage overlays below.
     } else {
       this.drawTank(sx, sy, enemy.angle, enemy.radius, tank, enemy.hitFlashTimer);
 
