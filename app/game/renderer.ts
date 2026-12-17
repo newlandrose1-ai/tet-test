@@ -121,6 +121,7 @@ import {
 } from './types';
 import { WorldTopology, ZoneDef } from './skirmish';
 import { QualityLevel, QUALITY_PRESETS, QUALITY_ORDER } from './quality-settings';
+import { PlayerExhaust } from './juice-fx';
 
 // Live state fed to the sprite player model each frame (treads, glow, damage).
 export interface PlayerModelLive {
@@ -251,6 +252,9 @@ export class Renderer {
   private playerDamageLayers: HTMLCanvasElement[] = [];          // battle scarring, stages 1..3
   private playerSparkPts: { x: number; y: number }[] = [];       // image-space hull points for sparks
   private playerLightScratch: HTMLCanvasElement | null = null;   // per-frame world-light composite
+  // Player exhaust plume (juice-fx PlayerExhaust) — fed + drawn in drawPlayer,
+  // behind the hull. Quality particleMult trims emission on weaker machines.
+  private playerExhaust = new PlayerExhaust();
   private _treadPhaseL = 0;
   private _treadPhaseR = 0;
   private _treadLastT = -1;
@@ -2352,6 +2356,17 @@ export class Renderer {
     // and apply a scale punch on landing. Screen space maps 1:1 to world (no zoom).
     const drawSy = sy + (entrance ? entrance.yOffset : 0);
     const drawScale = entrance ? entrance.scale : 1;
+
+    // Exhaust plume out the twin rear vents — simulated + drawn first so it
+    // trails behind the hull. frameDelta is the renderer's clamped dt.
+    this.playerExhaust.update(this.frameDelta, {
+      x: player.x, y: player.y, vx: player.vx, vy: player.vy,
+      angle: player.angle, radius: player.radius,
+      throttle: player.throttle,
+      heat: GAME_CONSTANTS.HEAT_CRITICAL > 0 ? player.heat / GAME_CONSTANTS.HEAT_CRITICAL : 0,
+      isDashing: player.isDashing, alive: player.alive,
+    }, QUALITY_PRESETS[this.quality].particleMult);
+    this.playerExhaust.draw(c, this.zoom, (wx, wy) => this.worldToScreen(wx, wy), entrance ? entrance.yOffset : 0);
 
     // ===== RIG AURA — soft pulsing ground AOE tinted by equipped rig accent =====
     // Drawn first so it sits beneath the tank hull like a floor decal. NEUTRAL rig

@@ -29,8 +29,67 @@ interface Spark { active: boolean; x: number; y: number; vx: number; vy: number;
 interface Flash { active: boolean; x: number; y: number; angle: number; len: number; wid: number; r: number; g: number; b: number; life: number; maxLife: number }
 interface Crack { active: boolean; x: number; y: number; radius: number; life: number; maxLife: number; seed: number }
 interface Blast { active: boolean; x: number; y: number; radius: number; life: number; maxLife: number; r: number; g: number; b: number; heavy: boolean }
-interface Smoke { active: boolean; x: number; y: number; vx: number; vy: number; radius: number; life: number; maxLife: number }
+interface Smoke { active: boolean; x: number; y: number; vx: number; vy: number; radius: number; life: number; maxLife: number; rot: number; spin: number }
 interface Puff { active: boolean; x: number; y: number; radius: number; life: number; maxLife: number }
+
+/** Soft round smoke sprites, rendered once per shade bucket and reused by
+ *  every smoke system. One drawImage of a pre-blurred puff reads far softer
+ *  than stacked flat discs and is cheaper than a per-particle gradient.
+ *  Empty outside the browser (tests/SSR) — callers fall back to discs. */
+const smokeSprites = new Map<number, HTMLCanvasElement | null>();
+function getSmokeSprite(shade: number): HTMLCanvasElement | null {
+  const bucket = Math.max(0, Math.min(4, Math.round(shade / 40))); // 0,40,80,120,160
+  const hit = smokeSprites.get(bucket);
+  if (hit !== undefined) return hit;
+  let cv: HTMLCanvasElement | null = null;
+  if (typeof document !== 'undefined') {
+    try {
+      const S = 64, base = bucket * 40;
+      cv = document.createElement('canvas');
+      cv.width = S; cv.height = S;
+      const g = cv.getContext('2d');
+      if (g) {
+        // Layered offset blobs = irregular puff silhouette, not a perfect disc.
+        const blob = (x: number, y: number, r: number, a: number) => {
+          const grad = g.createRadialGradient(x, y, 0, x, y, r);
+          grad.addColorStop(0, `rgba(${base},${Math.max(0, base - 4)},${Math.max(0, base - 8)},${a})`);
+          grad.addColorStop(0.55, `rgba(${base},${Math.max(0, base - 4)},${Math.max(0, base - 8)},${a * 0.55})`);
+          grad.addColorStop(1, `rgba(${base},${Math.max(0, base - 4)},${Math.max(0, base - 8)},0)`);
+          g.fillStyle = grad;
+          g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+        };
+        blob(S * 0.5, S * 0.52, S * 0.48, 0.9);
+        blob(S * 0.36, S * 0.4, S * 0.3, 0.65);
+        blob(S * 0.64, S * 0.38, S * 0.28, 0.6);
+        blob(S * 0.58, S * 0.66, S * 0.3, 0.55);
+      } else cv = null;
+    } catch { cv = null; }
+  }
+  smokeSprites.set(bucket, cv);
+  return cv;
+}
+
+/** Draw one soft smoke puff centred at (sx, sy) with screen radius rr.
+ *  `shade` is a grey 0..255; alpha is the peak opacity. Rotation keeps
+ *  recycled puffs from looking stamped. */
+function drawSmokePuff(c: CanvasRenderingContext2D, sx: number, sy: number, rr: number, alpha: number, shade: number, rot: number) {
+  if (alpha <= 0.003 || rr <= 0.5) return;
+  const sprite = getSmokeSprite(shade);
+  c.globalAlpha = alpha;
+  if (sprite) {
+    c.save();
+    c.translate(sx, sy);
+    c.rotate(rot);
+    c.drawImage(sprite, -rr, -rr, rr * 2, rr * 2);
+    c.restore();
+  } else {
+    c.fillStyle = `rgb(${shade},${Math.max(0, shade - 4)},${Math.max(0, shade - 8)})`;
+    c.beginPath(); c.arc(sx, sy, rr, 0, Math.PI * 2); c.fill();
+    c.globalAlpha = alpha * 0.6;
+    c.fillStyle = `rgb(${shade + 32},${shade + 28},${shade + 24})`;
+    c.beginPath(); c.arc(sx - rr * 0.2, sy - rr * 0.25, rr * 0.6, 0, Math.PI * 2); c.fill();
+  }
+}
 
 const GRAVITY = 900; // px/s² on the fake height axis
 
@@ -75,7 +134,7 @@ export class JuiceFX {
     this.flashes = makePool(P.flashes, () => ({ active: false, x: 0, y: 0, angle: 0, len: 0, wid: 0, r: 0, g: 0, b: 0, life: 0, maxLife: 1 }));
     this.cracks = makePool(P.cracks, () => ({ active: false, x: 0, y: 0, radius: 0, life: 0, maxLife: 1, seed: 0 }));
     this.blasts = makePool(P.blasts, () => ({ active: false, x: 0, y: 0, radius: 0, life: 0, maxLife: 1, r: 0, g: 0, b: 0, heavy: false }));
-    this.smokes = makePool(P.smokes, () => ({ active: false, x: 0, y: 0, vx: 0, vy: 0, radius: 0, life: 0, maxLife: 1 }));
+    this.smokes = makePool(P.smokes, () => ({ active: false, x: 0, y: 0, vx: 0, vy: 0, radius: 0, life: 0, maxLife: 1, rot: 0, spin: 0 }));
     this.puffs = makePool(P.puffs, () => ({ active: false, x: 0, y: 0, radius: 0, life: 0, maxLife: 1 }));
   }
 
@@ -173,15 +232,17 @@ export class JuiceFX {
       s.vx = Math.cos(a) * D.smokeSpeed * (0.4 + Math.random() * 0.6);
       s.vy = Math.sin(a) * D.smokeSpeed * (0.4 + Math.random() * 0.6) - D.smokeRise;
       s.radius = b.radius * (0.45 + Math.random() * 0.35);
+      s.rot = Math.random() * Math.PI * 2;
+      s.spin = (Math.random() - 0.5) * 1.6;
       s.maxLife = s.life = D.smokeLife * (0.75 + Math.random() * 0.5);
     }
   }
 
   /** L1.12 — D27 minimal puff. */
-  puff(x: number, y: number) {
+  puff(x: number, y: number, radius = JUICE.dashPuff.radius) {
     const p = claim(this.puffs, this.cur.pf);
     p.active = true; p.x = x; p.y = y;
-    p.radius = JUICE.dashPuff.radius;
+    p.radius = radius;
     p.maxLife = p.life = JUICE.dashPuff.life;
   }
 
@@ -191,8 +252,8 @@ export class JuiceFX {
 
   update(dt: number) {
     this.t += dt;
-    this.stepBodies(this.casings, dt, 0.45);
-    this.stepBodies(this.debris, dt, 0.3);
+    this.stepBodies(this.casings, dt, 0.45, false);
+    this.stepBodies(this.debris, dt, 0.3, true);
     for (const k of this.sparks) {
       if (!k.active) continue;
       k.life -= dt;
@@ -208,6 +269,7 @@ export class JuiceFX {
       if (!s.active) continue;
       if ((s.life -= dt) <= 0) { s.active = false; continue; }
       s.x += s.vx * dt; s.y += s.vy * dt;
+      s.rot += s.spin * dt;
       const drag = Math.pow(0.25, dt);
       s.vx *= drag; s.vy *= drag;
     }
@@ -218,7 +280,7 @@ export class JuiceFX {
     }
   }
 
-  private stepBodies(pool: Body[], dt: number, bounce: number) {
+  private stepBodies(pool: Body[], dt: number, bounce: number, dustOnBounce: boolean) {
     for (const b of pool) {
       if (!b.active) continue;
       b.life -= dt;
@@ -231,7 +293,9 @@ export class JuiceFX {
         if (b.z <= 0) {
           b.z = 0;
           if (b.vz < -60) {
-            // bounce: lose height + skid, spin bleeds off
+            // bounce: lose height + skid, spin bleeds off; debris kicks up a
+            // small dust puff where it lands so impacts read on the floor.
+            if (dustOnBounce && Math.random() < 0.5) this.puff(b.x, b.y, 7 + Math.random() * 6);
             b.vz = -b.vz * bounce;
             b.vx *= 0.55; b.vy *= 0.55; b.spin *= 0.5;
           } else {
@@ -256,20 +320,16 @@ export class JuiceFX {
     this.drawBodies(c, v, z, this.casings, true);
     this.drawBodies(c, v, z, this.debris, false);
 
-    // Smoke — soft charcoal discs that swell, drift and thin out.
+    // Smoke — soft sprite puffs that swell, slowly tumble and thin out.
     for (const s of this.smokes) {
       if (!s.active || !v.isOnScreen(s.x, s.y, s.radius * 2)) continue;
       const t = 1 - s.life / s.maxLife; // 0 → 1
       const [sx, sy] = v.juiceToScreen(s.x, s.y);
       const rr = s.radius * z * (0.6 + t * 1.1);
       const a = Math.min(1, t * 6) * (1 - t) * JUICE.death.smokeAlpha;
-      c.globalAlpha = a;
-      c.fillStyle = 'rgb(38,34,32)';
-      c.beginPath(); c.arc(sx, sy, rr, 0, Math.PI * 2); c.fill();
-      c.globalAlpha = a * 0.6;
-      c.fillStyle = 'rgb(70,64,60)';
-      c.beginPath(); c.arc(sx - rr * 0.2, sy - rr * 0.25, rr * 0.6, 0, Math.PI * 2); c.fill();
+      drawSmokePuff(c, sx, sy, rr, a, 44, s.rot);
     }
+    c.globalAlpha = 1;
 
     // Puffs — soft dust disc + thin ring.
     for (const p of this.puffs) {
@@ -332,10 +392,17 @@ export class JuiceFX {
       const t = k.life / k.maxLife;
       const [sx, sy] = v.juiceToScreen(k.x, k.y);
       const ex = sx - k.vx * 0.022 * z, ey = sy - k.vy * 0.022 * z;
-      c.globalAlpha = t;
+      const mx = (sx + ex) / 2, my = (sy + ey) / 2;
       c.strokeStyle = `rgb(${k.r},${k.g},${k.b})`;
-      c.lineWidth = Math.max(1, 1.6 * z);
-      c.beginPath(); c.moveTo(sx, sy); c.lineTo(ex, ey); c.stroke();
+      // Tapered streak: faint thin tail, brighter thick head, white-hot tip.
+      c.globalAlpha = t * 0.45;
+      c.lineWidth = Math.max(1, 0.9 * z);
+      c.beginPath(); c.moveTo(ex, ey); c.lineTo(mx, my); c.stroke();
+      c.globalAlpha = t;
+      c.lineWidth = Math.max(1, 1.9 * z);
+      c.beginPath(); c.moveTo(mx, my); c.lineTo(sx, sy); c.stroke();
+      c.fillStyle = 'rgb(255,250,235)';
+      c.beginPath(); c.arc(sx, sy, Math.max(1, 1.5 * z * t), 0, Math.PI * 2); c.fill();
     }
     for (const f of this.flashes) {
       if (!f.active) continue;
@@ -411,6 +478,153 @@ export class JuiceFX {
         c.fillRect(-L / 2, -W / 2, L, Math.max(1, W * 0.3));
       }
       c.restore();
+    }
+    c.globalAlpha = 1;
+  }
+}
+
+// ============================================================
+// PLAYER EXHAUST — small smoke plume out the back of the hull.
+// Pooled like every other juice system (no per-frame allocation).
+// The renderer owns one instance and feeds it the player each frame;
+// simulation lives here so it stays unit-testable without a canvas.
+// ============================================================
+
+/** The slice of the player the exhaust needs (structurally matches Player). */
+export interface ExhaustSource {
+  x: number; y: number;
+  vx: number; vy: number;
+  /** Hull facing in radians; the plume leaves opposite this. */
+  angle: number;
+  radius: number;
+  /** 0..1 engine throttle ramp, when available. */
+  throttle?: number;
+  /** Heat normalised 0..1 (heat / HEAT_CRITICAL); hotter = darker, bigger, ember-prone. */
+  heat?: number;
+  isDashing?: boolean;
+  alive?: boolean;
+}
+
+interface ExhaustPuff {
+  active: boolean;
+  x: number; y: number; vx: number; vy: number;
+  radius: number; life: number; maxLife: number;
+  rot: number; spin: number; shade: number; ember: boolean;
+}
+
+export class PlayerExhaust {
+  private puffs: ExhaustPuff[];
+  private cur = { i: 0 };
+  private emitAcc = 0;
+  private ventSide = 1; // alternates between the twin rear exhaust vents
+
+  constructor() {
+    this.puffs = makePool(JUICE.exhaust.pool, () => ({
+      active: false, x: 0, y: 0, vx: 0, vy: 0, radius: 0,
+      life: 0, maxLife: 1, rot: 0, spin: 0, shade: 90, ember: false,
+    }));
+  }
+
+  reset() {
+    for (const p of this.puffs) p.active = false;
+    this.emitAcc = 0;
+  }
+
+  /** Live puff count (tests / perf HUD). */
+  get liveCount(): number {
+    let n = 0;
+    for (const p of this.puffs) if (p.active) n++;
+    return n;
+  }
+
+  /** Puffs/sec for a given source state, before quality scaling. */
+  emissionRate(src: ExhaustSource): number {
+    const E = JUICE.exhaust;
+    if (src.alive === false) return 0;
+    const speed = Math.hypot(src.vx, src.vy);
+    const move = Math.min(1, speed / E.refSpeed);
+    const throttle = Math.max(0, Math.min(1, src.throttle ?? move));
+    // Throttle leads speed (engine revs before the hull catches up), so the
+    // plume answers the input, not just the velocity.
+    const drive = Math.max(move, throttle * 0.85);
+    return E.idleRate + E.moveRate * drive + (src.isDashing ? E.dashRate : 0);
+  }
+
+  /**
+   * Advance the plume one frame. `rateMult` is the quality particleMult —
+   * decorative smoke trims first on weaker machines.
+   */
+  update(dt: number, src: ExhaustSource, rateMult = 1) {
+    const step = Math.max(0, Math.min(0.05, dt));
+    // Age existing puffs first so a recycled slot is never double-stepped.
+    for (const p of this.puffs) {
+      if (!p.active) continue;
+      if ((p.life -= step) <= 0) { p.active = false; continue; }
+      p.x += p.vx * step; p.y += p.vy * step;
+      p.rot += p.spin * step;
+      const drag = Math.pow(0.18, step);
+      p.vx *= drag;
+      // Buoyancy: as forward push bleeds off the puff drifts up and thins.
+      p.vy = p.vy * drag - JUICE.exhaust.rise * step;
+    }
+    if (step <= 0 || rateMult <= 0) return;
+    this.emitAcc += this.emissionRate(src) * rateMult * step;
+    // Cap catch-up after a hitch so one long frame can't dump the pool.
+    let budget = Math.min(6, Math.floor(this.emitAcc));
+    this.emitAcc = Math.min(this.emitAcc - budget, 1);
+    while (budget-- > 0) this.spawn(src);
+  }
+
+  private spawn(src: ExhaustSource) {
+    const E = JUICE.exhaust;
+    const p = claim(this.puffs, this.cur);
+    const back = src.angle + Math.PI;
+    const bx = Math.cos(back), by = Math.sin(back);
+    const px = -by, py = bx; // hull-perpendicular for lateral jitter
+    // Twin vents either side of the tail (renderer draws the housings at
+    // ±0.34 hull half-height): alternate streams so the plume reads as two
+    // stacks merging, not one centre jet.
+    this.ventSide = -this.ventSide;
+    const jitter = this.ventSide * src.radius * 0.38
+      + (Math.random() - 0.5) * 2 * src.radius * E.lateralJitter;
+    const heat = Math.max(0, Math.min(1, src.heat ?? 0));
+    const push = E.backSpeed * (0.7 + Math.random() * 0.6) * (src.isDashing ? 1.7 : 1);
+    p.active = true;
+    p.x = src.x + bx * src.radius * E.rearOffset + px * jitter;
+    p.y = src.y + by * src.radius * E.rearOffset + py * jitter;
+    p.vx = bx * push + src.vx * E.inherit + px * jitter * 1.6;
+    p.vy = by * push + src.vy * E.inherit + py * jitter * 1.6;
+    p.radius = E.startRadius * (0.65 + Math.random() * 0.7) * (1 + heat * 0.55);
+    p.maxLife = p.life = E.life * (0.7 + Math.random() * 0.6);
+    p.rot = Math.random() * Math.PI * 2;
+    p.spin = (Math.random() - 0.5) * 2.2;
+    // Cool idle smoke is pale grey; a hot engine blows dark soot.
+    p.shade = Math.round(118 - heat * 74 - (src.isDashing ? 18 : 0) + (Math.random() - 0.5) * 22);
+    p.ember = (heat > 0.45 || !!src.isDashing) && Math.random() < E.emberChance;
+  }
+
+  /**
+   * Draw behind the hull. `toScreen` maps world → screen px; `yOffset`
+   * carries the entrance-descent shift so the plume tracks the sprite.
+   */
+  draw(c: CanvasRenderingContext2D, zoom: number, toScreen: (wx: number, wy: number) => [number, number], yOffset = 0) {
+    const E = JUICE.exhaust;
+    for (const p of this.puffs) {
+      if (!p.active) continue;
+      const t = 1 - p.life / p.maxLife; // 0 → 1
+      const [sx, sy0] = toScreen(p.x, p.y);
+      const sy = sy0 + yOffset;
+      const rr = p.radius * zoom * (0.55 + t * (E.grow - 0.55));
+      // Quick in, long thin out — never a hard-edged pop at the port.
+      const a = Math.min(1, t * 7) * Math.pow(1 - t, 1.35) * E.alpha;
+      drawSmokePuff(c, sx, sy, rr, a, p.shade, p.rot);
+      if (p.ember && t < 0.55) {
+        c.globalAlpha = (1 - t / 0.55) * 0.85;
+        c.fillStyle = 'rgb(255,150,50)';
+        c.beginPath();
+        c.arc(sx, sy, Math.max(1, 1.7 * zoom * (1 - t)), 0, Math.PI * 2);
+        c.fill();
+      }
     }
     c.globalAlpha = 1;
   }

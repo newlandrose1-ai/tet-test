@@ -125,6 +125,27 @@ export const JUICE = {
   /** L1.12 — D27 aphid dash-through: minimal puff, no bite, dash continues clean. */
   dashPuff: { types: ['APHID', 'STINGER'] as string[], radius: 20, life: 0.26, rgb: [190, 200, 170] as RGB },
 
+  /** Player exhaust — small smoke plume out the back of the hull. Feel only:
+   *  emission scales with speed/throttle, darkens + thickens with heat, and
+   *  surges on dash. Rates are puffs/sec before the quality particleMult. */
+  exhaust: {
+    pool: 56,            // hard cap on live exhaust puffs (oldest recycled)
+    idleRate: 5,         // gentle idle wisp so the tank always feels alive
+    moveRate: 24,        // extra puffs/sec at refSpeed
+    dashRate: 18,        // extra puffs/sec while dashing
+    refSpeed: 240,       // px/s where moveRate is fully reached
+    rearOffset: 0.95,    // × player radius behind hull centre (the exhaust port)
+    lateralJitter: 0.22, // × player radius sideways scatter at the port
+    backSpeed: 55,       // px/s the puff is pushed out the back
+    inherit: 0.28,       // fraction of player velocity the puff keeps
+    rise: 26,            // px/s upward drift as the smoke thins
+    life: 1.05,          // seconds a puff lives (±30% per puff)
+    startRadius: 5.5,    // px at birth (±35% per puff, heat scales up)
+    grow: 2.7,           // radius multiplier by end of life
+    alpha: 0.24,         // peak opacity — a plume, not a smoke screen
+    emberChance: 0.07,   // hot/dashing puffs occasionally carry a spark
+  },
+
   /** Web Flow guard — hard caps for every pooled juice system. */
   pools: { casings: 120, debris: 140, blasts: 24, smokes: 72, cracks: 16, puffs: 24, flashes: 24, sparks: 80 },
 };
