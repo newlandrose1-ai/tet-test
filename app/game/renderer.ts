@@ -12997,6 +12997,18 @@ export class Renderer {
     const [sx, sy] = this.worldToScreen(wall.x, wall.y);
     const w = wall.width;
     const h = wall.height;
+    // Facelift only: same rect, logic and damage values. Detail is drawn
+    // inside the collider so cover reads exactly where it blocks.
+    const horiz = w >= h;
+    const long = horiz ? w : h;
+    const short = horiz ? h : w;
+    const hash = (n: number) => {
+      const x = Math.sin((wall.id * 127.1 + n * 311.7) * 43758.5453) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    // Point along the wall: u = along long axis, v = across short axis.
+    const px = (u: number, v: number) => horiz ? sx + u : sx + v;
+    const py = (u: number, v: number) => horiz ? sy + v : sy + u;
 
     // Ambient glow (explosive barrels)
     if (vis.glowRadius > 0) {
@@ -13021,6 +13033,255 @@ export class Renderer {
     wallFace.addColorStop(1, vis.shadowColor);
     c.fillStyle = wallFace;
     c.fillRect(sx, sy, w, h);
+
+    // ── Material construction detail (clipped to the collider) ──
+    c.save();
+    c.beginPath();
+    c.rect(sx, sy, w, h);
+    c.clip();
+
+    if (wall.material === MaterialType.CONCRETE && wall.id % 3 === 0 && long >= 44) {
+      // Sandbag cover: offset rows of sagging bags, seam arc on each.
+      c.fillStyle = 'rgb(52,48,34)';
+      c.fillRect(sx, sy, w, h);
+      const rowH = Math.max(12, Math.min(20, short / 2));
+      const bagL = Math.max(26, Math.min(38, long / 3.5));
+      const rows = Math.ceil(short / rowH);
+      for (let r = 0; r < rows; r++) {
+        const v = r * rowH;
+        const off = (r % 2) * bagL * 0.5;
+        for (let u = -bagL + off, i = 0; u < long; u += bagL, i++) {
+          const t = hash(r * 31 + i * 7);
+          const tone = 0.82 + t * 0.3;
+          c.fillStyle = `rgb(${Math.round(104 * tone)},${Math.round(96 * tone)},${Math.round(70 * tone)})`;
+          c.strokeStyle = 'rgba(28,24,14,0.55)';
+          c.lineWidth = 1;
+          c.beginPath();
+          // Rounded bag, slightly squashed where the row above rests on it.
+          c.ellipse(px(u + bagL / 2, v + rowH / 2), py(u + bagL / 2, v + rowH / 2),
+            horiz ? bagL / 2 - 0.5 : rowH / 2 - 0.5,
+            horiz ? rowH / 2 - 0.5 : bagL / 2 - 0.5, 0, 0, Math.PI * 2);
+          c.fill();
+          c.stroke();
+          // Top highlight + stitched seam.
+          c.strokeStyle = 'rgba(232,220,180,0.28)';
+          c.beginPath();
+          c.ellipse(px(u + bagL / 2, v + rowH / 2), py(u + bagL / 2, v + rowH / 2),
+            horiz ? bagL / 2 - 3 : rowH / 2 - 3,
+            horiz ? rowH / 2 - 3 : bagL / 2 - 3, 0, Math.PI * 1.05, Math.PI * 1.75);
+          c.stroke();
+        }
+        // Shadow line under each course.
+        c.fillStyle = 'rgba(0,0,0,0.22)';
+        if (horiz) c.fillRect(sx, sy + v + rowH - 2, w, 2);
+        else c.fillRect(sx + v + rowH - 2, sy, 2, h);
+      }
+    } else if (wall.material === MaterialType.WOOD) {
+      // Plank barricade: boards along the long axis, diagonal braces, nails.
+      const planks = Math.max(2, Math.round(short / 11));
+      const pw = short / planks;
+      for (let i = 0; i < planks; i++) {
+        const t = hash(i * 13);
+        c.fillStyle = t > 0.5 ? 'rgba(255,214,160,0.10)' : 'rgba(40,18,4,0.14)';
+        if (horiz) c.fillRect(sx, sy + i * pw, w, pw);
+        else c.fillRect(sx + i * pw, sy, pw, h);
+        // Grain: two wavy seeded lines per board.
+        c.strokeStyle = 'rgba(74,40,12,0.35)';
+        c.lineWidth = 1;
+        for (let g = 0; g < 2; g++) {
+          const gv = i * pw + pw * (0.3 + g * 0.4);
+          c.beginPath();
+          for (let u = 0; u <= long; u += 14) {
+            const wob = Math.sin(u * 0.09 + hash(i * 7 + g) * 9) * 1.2;
+            const X = px(u, gv + wob), Y = py(u, gv + wob);
+            if (u === 0) c.moveTo(X, Y); else c.lineTo(X, Y);
+          }
+          c.stroke();
+        }
+        // Board seam.
+        c.fillStyle = 'rgba(24,10,2,0.65)';
+        if (horiz) c.fillRect(sx, sy + (i + 1) * pw - 1, w, 1.5);
+        else c.fillRect(sx + (i + 1) * pw - 1, sy, 1.5, h);
+      }
+      // Cross braces every ~56px, nailed at both ends.
+      const braces = Math.max(1, Math.round(long / 56));
+      for (let b = 0; b < braces; b++) {
+        const u0 = (b + 0.12) * (long / braces);
+        const u1 = (b + 0.88) * (long / braces);
+        c.strokeStyle = 'rgba(58,30,10,0.85)';
+        c.lineWidth = Math.max(4, Math.min(7, short * 0.2));
+        c.beginPath();
+        c.moveTo(px(u0, 2), py(u0, 2));
+        c.lineTo(px(u1, short - 2), py(u1, short - 2));
+        c.stroke();
+        c.strokeStyle = 'rgba(255,214,160,0.18)';
+        c.lineWidth = 1;
+        c.beginPath();
+        c.moveTo(px(u0, 1), py(u0, 1));
+        c.lineTo(px(u1, short - 3), py(u1, short - 3));
+        c.stroke();
+        c.fillStyle = 'rgba(210,210,215,0.8)';
+        for (const [nu, nv] of [[u0, 4], [u1, short - 4]] as const) {
+          c.beginPath();
+          c.arc(px(nu, nv), py(nu, nv), 1.4, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+    } else if (wall.material === MaterialType.METAL) {
+      // Corrugated plate barricade: ribs, weld seam, rivets, rust weep.
+      for (let u = 4; u < long; u += 10) {
+        c.fillStyle = 'rgba(255,255,255,0.10)';
+        if (horiz) c.fillRect(sx + u, sy, 2, h); else c.fillRect(sx, sy + u, w, 2);
+        c.fillStyle = 'rgba(0,0,0,0.20)';
+        if (horiz) c.fillRect(sx + u + 3, sy, 2, h); else c.fillRect(sx, sy + u + 3, w, 2);
+      }
+      // Weld seam across the middle.
+      c.fillStyle = 'rgba(0,0,0,0.35)';
+      if (horiz) c.fillRect(sx, sy + h / 2 - 0.75, w, 1.5);
+      else c.fillRect(sx + w / 2 - 0.75, sy, 1.5, h);
+      c.fillStyle = 'rgba(255,255,255,0.12)';
+      if (horiz) c.fillRect(sx, sy + h / 2 + 0.75, w, 1);
+      else c.fillRect(sx + w / 2 + 0.75, sy, 1, h);
+      // Rivet rows along both long edges.
+      c.fillStyle = 'rgba(205,220,235,0.55)';
+      for (let u = 6; u < long - 3; u += 22) {
+        for (const v of [4, short - 4]) {
+          c.beginPath();
+          c.arc(px(u, v), py(u, v), 1.6, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+      // Rust streaks bleeding from a few rivets.
+      for (let i = 0; i < 4; i++) {
+        const u = 8 + hash(i * 17) * Math.max(1, long - 16);
+        const len = short * (0.35 + hash(i * 23) * 0.5);
+        c.fillStyle = 'rgba(146,78,36,0.20)';
+        if (horiz) c.fillRect(sx + u, sy + 4, 2.5, len);
+        else c.fillRect(sx + 4, sy + u, len, 2.5);
+      }
+    } else if (wall.material === MaterialType.GLASS) {
+      // Framed panes with a double shine.
+      const panes = Math.max(1, Math.round(long / 30));
+      c.fillStyle = 'rgba(10,18,24,0.55)';
+      for (let i = 1; i < panes; i++) {
+        const u = (i * long) / panes;
+        if (horiz) c.fillRect(sx + u - 1, sy, 2, h);
+        else c.fillRect(sx, sy + u - 1, w, 2);
+      }
+      if (horiz) c.fillRect(sx, sy + h / 2 - 1, w, 2);
+      else c.fillRect(sx + w / 2 - 1, sy, 2, h);
+      c.strokeStyle = 'rgba(255,255,255,0.16)';
+      c.lineWidth = 3;
+      c.beginPath();
+      c.moveTo(px(long * 0.12, short * 0.95), py(long * 0.12, short * 0.95));
+      c.lineTo(px(long * 0.45, short * 0.05), py(long * 0.45, short * 0.05));
+      c.stroke();
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.moveTo(px(long * 0.52, short * 0.95), py(long * 0.52, short * 0.95));
+      c.lineTo(px(long * 0.78, short * 0.05), py(long * 0.78, short * 0.05));
+      c.stroke();
+    } else if (wall.material === MaterialType.EXPLOSIVE) {
+      // Hazard band along the base, warning triangle centred.
+      const band = Math.min(9, short * 0.3);
+      c.save();
+      c.beginPath();
+      if (horiz) c.rect(sx, sy + h - band, w, band);
+      else c.rect(sx + w - band, sy, band, h);
+      c.clip();
+      c.fillStyle = 'rgba(20,16,4,0.75)';
+      c.fillRect(sx, sy, w, h);
+      c.strokeStyle = 'rgba(255,200,0,0.55)';
+      c.lineWidth = 4;
+      for (let u = -short; u < long + short; u += 12) {
+        c.beginPath();
+        c.moveTo(px(u, short), py(u, short));
+        c.lineTo(px(u + band, short - band), py(u + band, short - band));
+        c.stroke();
+      }
+      c.restore();
+      const cx = sx + w / 2;
+      const cy = sy + h / 2;
+      c.fillStyle = 'rgba(255,200,0,0.5)';
+      c.beginPath();
+      c.moveTo(cx, cy - 6);
+      c.lineTo(cx - 5, cy + 4);
+      c.lineTo(cx + 5, cy + 4);
+      c.closePath();
+      c.fill();
+      c.fillStyle = 'rgba(20,16,4,0.9)';
+      c.fillRect(cx - 0.75, cy - 2.5, 1.5, 4);
+      c.fillRect(cx - 0.75, cy + 2, 1.5, 1.5);
+    } else {
+      // Ruined building wall: offset block courses, spalls, chipped crown.
+      const rowH = Math.max(10, Math.min(17, short / 2));
+      const blockL = Math.max(22, Math.min(36, long / 3.5));
+      const rows = Math.ceil(short / rowH);
+      for (let r = 0; r < rows; r++) {
+        const v = r * rowH;
+        const off = (r % 2) * blockL * 0.5;
+        for (let u = -blockL + off, i = 0; u < long; u += blockL, i++) {
+          const t = hash(r * 41 + i * 11);
+          c.fillStyle = t > 0.55 ? `rgba(255,255,255,${0.03 + t * 0.05})` : `rgba(0,0,0,${0.04 + t * 0.07})`;
+          if (horiz) c.fillRect(sx + u, sy + v, blockL, rowH);
+          else c.fillRect(sx + v, sy + u, rowH, blockL);
+          // Mortar joint.
+          c.fillStyle = 'rgba(12,12,14,0.5)';
+          if (horiz) c.fillRect(sx + u + blockL - 1, sy + v, 1.5, rowH);
+          else c.fillRect(sx + v, sy + u + blockL - 1, rowH, 1.5);
+        }
+        c.fillStyle = 'rgba(12,12,14,0.55)';
+        if (horiz) c.fillRect(sx, sy + v + rowH - 1, w, 1.5);
+        else c.fillRect(sx + v + rowH - 1, sy, 1.5, h);
+        c.fillStyle = 'rgba(255,255,255,0.07)';
+        if (horiz) c.fillRect(sx, sy + v, w, 1);
+        else c.fillRect(sx + v, sy, 1, h);
+      }
+      // Spalled patches where the face has blown off.
+      for (let i = 0; i < 3; i++) {
+        const u = hash(i * 19) * long;
+        const v = hash(i * 29) * short;
+        const rad = 3 + hash(i * 37) * Math.min(7, short * 0.22);
+        c.fillStyle = 'rgba(18,17,16,0.35)';
+        c.beginPath();
+        c.ellipse(px(u, v), py(u, v), horiz ? rad * 1.5 : rad, horiz ? rad : rad * 1.5, 0, 0, Math.PI * 2);
+        c.fill();
+        c.strokeStyle = 'rgba(255,255,255,0.10)';
+        c.lineWidth = 1;
+        c.stroke();
+      }
+      // Chipped crown: dark notches bitten out of the top edge (inside rect).
+      c.fillStyle = 'rgba(10,10,12,0.45)';
+      for (let u = 6; u < long - 4; u += 13) {
+        if (hash(u) < 0.45) continue;
+        const nw = 4 + hash(u * 3) * 6;
+        const nd = 2 + hash(u * 5) * 3.5;
+        c.beginPath();
+        c.moveTo(px(u, 0), py(u, 0));
+        c.lineTo(px(u + nw / 2, nd), py(u + nw / 2, nd));
+        c.lineTo(px(u + nw, 0), py(u + nw, 0));
+        c.closePath();
+        c.fill();
+      }
+      // One bent rebar whisker near a spall on longer walls.
+      if (long >= 70) {
+        const u = long * (0.25 + hash(3) * 0.5);
+        c.strokeStyle = 'rgba(150,84,40,0.75)';
+        c.lineWidth = 1.4;
+        c.beginPath();
+        c.moveTo(px(u, short * 0.45), py(u, short * 0.45));
+        c.lineTo(px(u + 7, short * 0.45 - 4), py(u + 7, short * 0.45 - 4));
+        c.lineTo(px(u + 11, short * 0.45 - 2), py(u + 11, short * 0.45 - 2));
+        c.stroke();
+      }
+    }
+    // Grime settling at the base, whichever the material.
+    const grime = c.createLinearGradient(sx, sy + h * 0.72, sx, sy + h);
+    grime.addColorStop(0, 'rgba(0,0,0,0)');
+    grime.addColorStop(1, 'rgba(0,0,0,0.28)');
+    c.fillStyle = grime;
+    c.fillRect(sx, sy + h * 0.72, w, h * 0.28);
+    c.restore();
 
     // Damage phase overlay
     if (wall.damagePhase >= 1) {
@@ -13095,59 +13356,6 @@ export class Renderer {
     // Clear shadow
     c.shadowColor = 'transparent';
     c.shadowBlur = 0;
-
-    // Material-specific details
-    if (wall.material === MaterialType.WOOD) {
-      // Wood grain lines
-      c.strokeStyle = 'rgba(90,50,15,0.15)';
-      c.lineWidth = 1;
-      for (let i = 0; i < 3; i++) {
-        const gy = sy + (h * (i + 1)) / 4;
-        c.beginPath();
-        c.moveTo(sx + 2, gy);
-        c.lineTo(sx + w - 2, gy);
-        c.stroke();
-      }
-    } else if (wall.material === MaterialType.METAL) {
-      // Rivet dots
-      c.fillStyle = 'rgba(200,220,255,0.2)';
-      const r = 2;
-      c.beginPath();
-      c.arc(sx + 5, sy + 5, r, 0, Math.PI * 2);
-      c.arc(sx + w - 5, sy + 5, r, 0, Math.PI * 2);
-      c.arc(sx + 5, sy + h - 5, r, 0, Math.PI * 2);
-      c.arc(sx + w - 5, sy + h - 5, r, 0, Math.PI * 2);
-      c.fill();
-    } else if (wall.material === MaterialType.GLASS) {
-      // Diagonal shine line
-      c.strokeStyle = 'rgba(255,255,255,0.15)';
-      c.lineWidth = 1;
-      c.beginPath();
-      c.moveTo(sx + w * 0.2, sy + h * 0.1);
-      c.lineTo(sx + w * 0.8, sy + h * 0.9);
-      c.stroke();
-    } else if (wall.material === MaterialType.EXPLOSIVE) {
-      // Hazard stripes
-      c.strokeStyle = 'rgba(255,200,0,0.3)';
-      c.lineWidth = 2;
-      for (let i = 0; i < 3; i++) {
-        const gx = sx + (w * (i + 1)) / 4;
-        c.beginPath();
-        c.moveTo(gx, sy + 3);
-        c.lineTo(gx, sy + h - 3);
-        c.stroke();
-      }
-      // Warning icon (simple triangle)
-      const cx = sx + w / 2;
-      const cy = sy + h / 2;
-      c.fillStyle = 'rgba(255,200,0,0.4)';
-      c.beginPath();
-      c.moveTo(cx, cy - 6);
-      c.lineTo(cx - 5, cy + 4);
-      c.lineTo(cx + 5, cy + 4);
-      c.closePath();
-      c.fill();
-    }
   }
 
   // ===== Phase 35 — Environmental Clutter =====
