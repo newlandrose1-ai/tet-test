@@ -121,6 +121,7 @@ import {
 } from './types';
 import { WorldTopology, ZoneDef } from './skirmish';
 import { QualityLevel, QUALITY_PRESETS, QUALITY_ORDER } from './quality-settings';
+import { PlayerExhaust, ObjectDestructionFX } from './juice-fx';
 
 // Live state fed to the sprite player model each frame (treads, glow, damage).
 export interface PlayerModelLive {
@@ -242,6 +243,9 @@ export class Renderer {
   // Player model sprite (uploaded predator-tank art). Drawn in place of the
   // procedural body once loaded; falls back to drawTank until ready.
   private playerSprite: HTMLImageElement | null = null;
+  // Matte-cleaned copy of the sprite (near-transparent fringe zeroed at load).
+  // Drawn instead of the raw image so no dark halo/box can ride the alpha edge.
+  private playerSpriteClean: HTMLCanvasElement | null = null;
   private playerSpriteLoaded = false;
   private playerSpriteW = 1;
   private playerSpriteH = 1;
@@ -251,8 +255,23 @@ export class Renderer {
   private playerDamageLayers: HTMLCanvasElement[] = [];          // battle scarring, stages 1..3
   private playerSparkPts: { x: number; y: number }[] = [];       // image-space hull points for sparks
   private playerLightScratch: HTMLCanvasElement | null = null;   // per-frame world-light composite
-  // Reviewed transparent enemy skins. Procedural class details remain the
-  // fallback while an image is loading or if a future asset fails to load.
+  // Player exhaust plume (juice-fx PlayerExhaust) — fed + drawn in drawPlayer,
+  // behind the hull. Quality particleMult trims emission on weaker machines.
+  private playerExhaust = new PlayerExhaust();
+  // Object destruction FX — renderer watches alive→dead on walls/clutter it
+  // already draws, so breaking props needs no engine/gameplay change.
+  private destructionFx = new ObjectDestructionFX();
+  private _seenProps = new Map<string, { cx: number; cy: number; w: number; h: number; kind: string }>();
+  private trackProp(key: string, alive: boolean, cx: number, cy: number, w: number, h: number, kind: string) {
+    if (alive) { this._seenProps.set(key, { cx, cy, w, h, kind }); return; }
+    const prev = this._seenProps.get(key);
+    if (prev) {
+      this._seenProps.delete(key);
+      this.destructionFx.spawn(prev.cx, prev.cy, prev.w, prev.h, prev.kind, QUALITY_PRESETS[this.quality].particleMult);
+    }
+  }
+  // Validated transparent enemy skins. Procedural class details remain the
+  // fallback for types whose art has not passed the alpha/halo review yet.
   private enemySprites = new Map<EnemyType, HTMLImageElement>();
   private enemySpriteLoaded = new Set<EnemyType>();
   private _treadPhaseL = 0;
@@ -277,7 +296,9 @@ export class Renderer {
       img.src = 'menu-background-malice.png';
       this.menuBgImage = img;
 
-      // Player model sprite
+      // Player model sprite. The clean derivative removes only near-transparent
+      // matte/fringe pixels from the supplied art; keeping the source untouched
+      // prevents dark halos when the model is rotated and scaled on the canvas.
       const psprite = new Image();
       psprite.onload = () => {
         this.playerSpriteLoaded = true;
@@ -285,7 +306,7 @@ export class Renderer {
         this.playerSpriteH = psprite.naturalHeight || 1;
         try { this.buildPlayerSpriteLayers(psprite); } catch (err) { console.error('[renderer] player model layers failed', err); }
       };
-      psprite.src = 'player-model-malice.png';
+      psprite.src = 'player-model-malice-clean.png';
       this.playerSprite = psprite;
 
       const enemySpritePaths: Partial<Record<EnemyType, string>> = {
@@ -418,7 +439,17 @@ export class Renderer {
       c.fill();
     }
 
-    c.drawImage(this.playerSprite, -pivotX, -pivotY, dw, dh);
+    // Clean-model guarantee: never let leaked canvas state paint a box/halo
+    // around the sprite. A leftover shadowBlur renders the (near-rectangular)
+    // hull silhouette as a dark square; a leftover filter/composite can do
+    // the same. Reset all of it — the PNG alpha edge is the only outer edge.
+    c.shadowBlur = 0;
+    c.shadowColor = 'rgba(0,0,0,0)';
+    c.shadowOffsetX = 0;
+    c.shadowOffsetY = 0;
+    c.filter = 'none';
+    c.globalCompositeOperation = 'source-over';
+    c.drawImage(this.playerSpriteClean ?? this.playerSprite, -pivotX, -pivotY, dw, dh);
 
     if (opts.live) this.drawPlayerModelLive(c, opts.live, angle, scale, pivotX, pivotY, dw, dh);
 
@@ -430,7 +461,7 @@ export class Renderer {
       const prevAlpha = c.globalAlpha;
       c.globalAlpha = prevAlpha * 0.85;
       c.filter = 'brightness(0) invert(1)';
-      c.drawImage(this.playerSprite, -pivotX, -pivotY, dw, dh);
+      c.drawImage(this.playerSpriteClean ?? this.playerSprite, -pivotX, -pivotY, dw, dh);
       c.filter = 'none';
       c.globalAlpha = prevAlpha;
     }
@@ -439,7 +470,10 @@ export class Renderer {
   }
 
   // ---- PLAYER MODEL: live layers --------------------------------------------
-  // Image-space geometry of /player-model-malice.png (580×964, teeth at +y).
+  // Image-space geometry of the active player-model-malice-clean.png
+  // (580×964, teeth at +y). NOTE: these must match the actual sprite size —
+  // the previous 973×1617 values put the right tread slice entirely outside
+  // the image and painted an offset hull chunk over the left tread.
   private static readonly PM_TREADS = [{ x0: 8, x1: 60 }, { x0: 436, x1: 488 }]; // outer track runs (hull-free)
   private static readonly PM_TREAD_Y0 = 200;
   private static readonly PM_TREAD_H = 725;
@@ -456,6 +490,19 @@ export class Renderer {
     sctx.drawImage(img, 0, 0);
     const data = sctx.getImageData(0, 0, iw, ih);
     const px = data.data;
+
+    // Matte cleanup: zero near-transparent fringe pixels (the dark matte that
+    // shows as a halo/box when the sprite is rotated/scaled over the floor).
+    // Only swap in the cleaned copy if fringe was actually present, so a
+    // clean asset keeps drawing the original image untouched.
+    let fringe = 0;
+    for (let i = 3; i < px.length; i += 4) {
+      if (px[i] > 0 && px[i] <= 16) { px[i] = 0; fringe++; }
+    }
+    if (fringe > 0) {
+      sctx.putImageData(data, 0, 0);
+      this.playerSpriteClean = src;
+    }
 
     // Glow mask: only the cyan seams / teeth / eye.
     const mask = sctx.createImageData(iw, ih);
@@ -555,8 +602,13 @@ export class Renderer {
     c: CanvasRenderingContext2D, live: PlayerModelLive, angle: number,
     scale: number, pivotX: number, pivotY: number, dw: number, dh: number,
   ) {
-    const img = this.playerSprite;
+    const img = this.playerSpriteClean ?? this.playerSprite;
     if (!img) return;
+    // Same clean-model guarantee as drawPlayerSprite for the live layers.
+    c.shadowBlur = 0;
+    c.shadowColor = 'rgba(0,0,0,0)';
+    c.shadowOffsetX = 0;
+    c.shadowOffsetY = 0;
     const lx = (ix: number) => -pivotX + ix * scale;
     const ly = (iy: number) => -pivotY + iy * scale;
     const baseAlpha = c.globalAlpha;
@@ -2369,6 +2421,20 @@ export class Renderer {
     const drawSy = sy + (entrance ? entrance.yOffset : 0);
     const drawScale = entrance ? entrance.scale : 1;
 
+    // Destruction debris (shards/dust/rubble) under the hull, over the floor.
+    this.destructionFx.update(this.frameDelta);
+    this.destructionFx.draw(this);
+    // Exhaust plume out the twin rear vents — simulated + drawn first so it
+    // trails behind the hull. frameDelta is the renderer's clamped dt.
+    this.playerExhaust.update(this.frameDelta, {
+      x: player.x, y: player.y, vx: player.vx, vy: player.vy,
+      angle: player.angle, radius: player.radius,
+      throttle: player.throttle,
+      heat: GAME_CONSTANTS.HEAT_CRITICAL > 0 ? player.heat / GAME_CONSTANTS.HEAT_CRITICAL : 0,
+      isDashing: player.isDashing, alive: player.alive,
+    }, QUALITY_PRESETS[this.quality].particleMult);
+    this.playerExhaust.draw(c, this.zoom, (wx, wy) => this.worldToScreen(wx, wy), entrance ? entrance.yOffset : 0);
+
     // ===== RIG AURA — soft pulsing ground AOE tinted by equipped rig accent =====
     // Drawn first so it sits beneath the tank hull like a floor decal. NEUTRAL rig
     // (no accent) skips this entirely. Kept cheap: two radial gradients + one ring.
@@ -2433,19 +2499,19 @@ export class Renderer {
       }
     }
 
-    // ===== MAGLOCK field — orange containment ring held around the tank =====
+    // ===== MAGLOCK field — yellow containment ring held around the tank =====
     if (player.maglockActive) {
       const fieldR = GADGET_TUNING.MAGLOCK_RADIUS;
       const pulse = 0.5 + 0.5 * Math.sin((player.maglockPulse ?? 0) * Math.PI * 2);
       const grad = c.createRadialGradient(sx, drawSy, fieldR * 0.2, sx, drawSy, fieldR);
-      grad.addColorStop(0, 'rgba(255,138,61,0)');
-      grad.addColorStop(0.75, `rgba(255,138,61,${0.05 + pulse * 0.04})`);
-      grad.addColorStop(1, `rgba(255,138,61,${0.14 + pulse * 0.08})`);
+      grad.addColorStop(0, 'rgba(242,213,0,0)');
+      grad.addColorStop(0.75, `rgba(242,213,0,${0.05 + pulse * 0.04})`);
+      grad.addColorStop(1, `rgba(242,213,0,${0.14 + pulse * 0.08})`);
       c.fillStyle = grad;
       c.beginPath();
       c.arc(sx, drawSy, fieldR, 0, Math.PI * 2);
       c.fill();
-      c.strokeStyle = `rgba(255,138,61,${0.4 + pulse * 0.25})`;
+      c.strokeStyle = `rgba(242,213,0,${0.4 + pulse * 0.25})`;
       c.lineWidth = 2;
       c.setLineDash([10, 8]);
       c.lineDashOffset = -this.time * 40;
@@ -2455,7 +2521,7 @@ export class Renderer {
       c.setLineDash([]);
       // inward-drawn field arrows
       const spokes = 10;
-      c.strokeStyle = `rgba(255,180,110,${0.35 + pulse * 0.2})`;
+      c.strokeStyle = `rgba(255,232,90,${0.35 + pulse * 0.2})`;
       c.lineWidth = 1.5;
       for (let i = 0; i < spokes; i++) {
         const a = (i / spokes) * Math.PI * 2 + this.time * 0.6;
@@ -2467,7 +2533,7 @@ export class Renderer {
         c.stroke();
       }
       // Gadget pass — counter-rotating inner containment band
-      c.strokeStyle = `rgba(255,200,140,${0.22 + pulse * 0.16})`;
+      c.strokeStyle = `rgba(255,240,150,${0.22 + pulse * 0.16})`;
       c.lineWidth = 1;
       c.setLineDash([5, 12]);
       c.lineDashOffset = this.time * 62;
@@ -2484,14 +2550,28 @@ export class Renderer {
         const a0 = (i / arcs) * Math.PI * 2 + this.time * 1.7;
         const span = 0.16 + seed * 0.2;
         const rr = fieldR * (0.96 + seed * 0.05);
-        c.strokeStyle = `rgba(255,230,190,${0.3 + seed * 0.45})`;
-        c.shadowColor = 'rgba(255,150,60,0.8)';
+        c.strokeStyle = `rgba(255,248,190,${0.3 + seed * 0.45})`;
+        c.shadowColor = 'rgba(242,213,0,0.8)';
         c.shadowBlur = 8;
         c.beginPath();
         c.arc(sx, drawSy, rr, a0, a0 + span);
         c.stroke();
         c.shadowBlur = 0;
       }
+      // Yellow magnetic particles streaming inward toward the hull.
+      c.fillStyle = 'rgba(242,213,0,0.9)';
+      c.shadowColor = 'rgba(242,213,0,0.9)'; c.shadowBlur = 6;
+      for (let i = 0; i < 26; i++) {
+        const ph = (this.time * 0.55 + i / 26) % 1;
+        const a = i * 2.39996 + this.time * 0.9;
+        const rr = fieldR * (1 - ph * 0.78);
+        c.globalAlpha = Math.sin(ph * Math.PI) * 0.85;
+        c.beginPath();
+        c.arc(sx + Math.cos(a) * rr, drawSy + Math.sin(a) * rr, 1.6 + ph * 1.6, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.globalAlpha = 1; c.shadowBlur = 0;
+
     }
 
     // ===== GRAPPLE — harpoon + physical chain (Gadget pass) =====
@@ -4870,8 +4950,9 @@ export class Renderer {
     if (!iw || !ih) return false;
 
     const c = this.ctx;
-    // Use the established enemy radius and the PNG alpha edge directly; do not
-    // add a matte or compositing glow that could create a halo around the art.
+    // Keep the long axis close to the established procedural silhouette. This
+    // deliberately uses no shadow, matte, or compositing glow: the PNG alpha
+    // edge is the only outer edge so transparent art cannot acquire a halo.
     const scale = (enemy.radius * 2.8) / Math.max(iw, ih);
     const dw = iw * scale;
     const dh = ih * scale;
@@ -5078,6 +5159,32 @@ export class Renderer {
       // ENEMY PHASE — per-class silhouette hardware + battle-damage state. Drawn on
       // top of the shared chassis so each archetype reads instantly by shape alone.
       this.drawEnemyClassDetail(sx, sy, enemy, tank, eHpRatio);
+    }
+
+    // METAL SHEEN — a restrained moving specular sweep keeps enemy hulls from
+    // reading as flat fills. Paint-only: it does not affect hitboxes or state.
+    if (enemy.type !== EnemyType.WRAITH && enemy.type !== EnemyType.DARK_MATTER) {
+      const phase = (this.time * 0.75 + enemy.id * 0.37) % 1;
+      const shine = Math.sin(phase * Math.PI * 2);
+      if (shine > 0.05) {
+        c.save();
+        c.translate(sx, sy);
+        c.rotate(enemy.angle);
+        c.globalCompositeOperation = 'screen';
+        c.globalAlpha = 0.08 + shine * 0.1;
+        c.strokeStyle = '#FFFFFF';
+        c.lineWidth = Math.max(1, enemy.radius * 0.06);
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(-enemy.radius * 0.78, -enemy.radius * 0.5);
+        c.lineTo(enemy.radius * 0.05, -enemy.radius * 0.72);
+        c.stroke();
+        c.fillStyle = '#D9FBFF';
+        c.beginPath();
+        c.arc(enemy.radius * 0.35, -enemy.radius * 0.42, Math.max(0.8, enemy.radius * 0.07), 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+      }
     }
 
     // WRATH Phase 2 — burning enemies get a flickering orange-red fire overlay
@@ -6277,21 +6384,67 @@ export class Renderer {
 
     // SWEEP O1 — hoist size*lifeRatio (was recomputed per branch) into one cached value.
     const pSize = p.size * lifeRatio;
-    if (p.rotation !== undefined) {
+    if (p.type === 'DEATH_SCRAP') {
+      const speed = Math.hypot(p.vx, p.vy) || 1;
+      const nx = p.vx / speed, ny = p.vy / speed;
+      c.save();
+      c.globalCompositeOperation = 'lighter';
+      c.shadowColor = p.color;
+      c.shadowBlur = 7 * lifeRatio;
+      c.strokeStyle = `rgba(210,242,255,${0.65 * lifeRatio})`;
+      c.lineWidth = Math.max(1, pSize * 0.45);
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(sx - nx * pSize * 4, sy - ny * pSize * 4);
+      c.lineTo(sx, sy);
+      c.stroke();
+      c.translate(sx, sy);
+      c.rotate(p.rotation ?? Math.atan2(p.vy, p.vx));
+      c.fillStyle = p.color;
+      c.beginPath();
+      c.moveTo(pSize * 1.9, 0);
+      c.lineTo(-pSize * 0.7, -pSize * 0.55);
+      c.lineTo(-pSize * 1.4, 0);
+      c.lineTo(-pSize * 0.7, pSize * 0.55);
+      c.closePath();
+      c.fill();
+      c.restore();
+    } else if (p.rotation !== undefined) {
       // Rotated shard/chunk particle
       // PERF SWEEP — setTransform instead of save/translate/rotate/restore: the renderer's
       // base transform is identity (world→screen is done in JS), so a direct matrix set +
       // reset avoids pushing/popping the full canvas state per shard.
       const cs = Math.cos(p.rotation), sn = Math.sin(p.rotation);
+      // ground shadow offset, then jagged shard with a lit top edge
+      c.globalAlpha = lifeRatio * p.alpha * 0.35;
+      c.fillStyle = 'rgb(0,0,0)';
+      c.beginPath(); c.arc(sx + pSize * 0.4, sy + pSize * 0.5, Math.max(1, pSize * 0.8), 0, Math.PI * 2); c.fill();
+      c.globalAlpha = lifeRatio * p.alpha;
       c.setTransform(cs, sn, -sn, cs, sx, sy);
       c.fillStyle = p.color;
-      c.fillRect(-pSize, -pSize * 0.4, pSize * 2, pSize * 0.8);
+      c.beginPath();
+      c.moveTo(-pSize, 0); c.lineTo(-pSize * 0.2, -pSize * 0.45); c.lineTo(pSize, -pSize * 0.15);
+      c.lineTo(pSize * 0.3, pSize * 0.45); c.lineTo(-pSize * 0.4, pSize * 0.35); c.closePath(); c.fill();
+      c.strokeStyle = 'rgba(255,255,255,0.4)'; c.lineWidth = 1;
+      c.beginPath(); c.moveTo(-pSize, 0); c.lineTo(-pSize * 0.2, -pSize * 0.45); c.lineTo(pSize, -pSize * 0.15); c.stroke();
       c.setTransform(1, 0, 0, 1, 0, 0);
     } else {
+      // Fast particles streak along velocity; slow ones get a soft halo + hot core.
+      const spd = Math.hypot(p.vx, p.vy);
+      if (spd > 180) {
+        c.strokeStyle = p.color; c.lineCap = 'round';
+        c.lineWidth = Math.max(1, pSize * 0.9);
+        c.beginPath(); c.moveTo(sx - p.vx * 0.025, sy - p.vy * 0.025); c.lineTo(sx, sy); c.stroke();
+        c.lineCap = 'butt';
+      }
+      c.globalAlpha = lifeRatio * p.alpha * 0.3;
       c.fillStyle = p.color;
-      c.beginPath();
-      c.arc(sx, sy, pSize, 0, Math.PI * 2);
-      c.fill();
+      c.beginPath(); c.arc(sx, sy, pSize * 1.9, 0, Math.PI * 2); c.fill();
+      c.globalAlpha = lifeRatio * p.alpha;
+      c.beginPath(); c.arc(sx, sy, pSize, 0, Math.PI * 2); c.fill();
+      c.globalAlpha = lifeRatio * p.alpha * 0.8;
+      c.fillStyle = 'rgba(255,252,240,0.9)';
+      c.beginPath(); c.arc(sx - pSize * 0.25, sy - pSize * 0.25, Math.max(0.6, pSize * 0.4), 0, Math.PI * 2); c.fill();
     }
     c.globalAlpha = 1;
   }
@@ -11291,7 +11444,7 @@ export class Renderer {
   }
 
   /** SALVAGE MOTES: glowing collectible bits scattered from skirmish kills. */
-  drawSalvageMotes(motes: { x: number; y: number; value: number; born: number }[], now: number) {
+  drawSalvageMotes(motes: { x: number; y: number; vx?: number; vy?: number; value: number; born: number }[], now: number, _attractor?: { x: number; y: number }) {
     if (!motes.length) return;
     const c = this.ctx;
     const z = this.zoom;
@@ -11303,6 +11456,20 @@ export class Renderer {
       const fade = age > 13 ? Math.max(0, 1 - (age - 13) / 3) : 1;
       const tw = 0.7 + 0.3 * Math.sin(now * 8 + m.x * 0.05);
       const r = (3 + Math.min(3, m.value * 0.3)) * z;
+      const speed = Math.hypot(m.vx ?? 0, m.vy ?? 0);
+      if (speed > 80) {
+        const nx = (m.vx ?? 0) / speed, ny = (m.vy ?? 0) / speed;
+        c.save();
+        c.globalCompositeOperation = 'lighter';
+        c.strokeStyle = `rgba(255,238,176,${0.34 * fade * tw})`;
+        c.lineWidth = Math.max(1, r * 0.45);
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(sx - nx * r * 4, sy - ny * r * 4);
+        c.lineTo(sx, sy);
+        c.stroke();
+        c.restore();
+      }
       const glow = c.createRadialGradient(sx, sy, 0, sx, sy, r * 3);
       glow.addColorStop(0, `rgba(255,183,3,${0.55 * fade * tw})`);
       glow.addColorStop(1, 'rgba(255,183,3,0)');
@@ -11313,6 +11480,11 @@ export class Renderer {
       c.fillStyle = `rgba(255,224,130,${fade})`;
       c.beginPath();
       c.arc(sx, sy, r, 0, Math.PI * 2);
+      c.fill();
+      const glint = 0.5 + 0.5 * Math.sin(now * 12 + m.x * 0.03 + m.y * 0.02);
+      c.fillStyle = `rgba(255,255,240,${0.35 * fade * glint})`;
+      c.beginPath();
+      c.arc(sx - r * 0.28, sy - r * 0.28, Math.max(0.8, r * 0.28), 0, Math.PI * 2);
       c.fill();
     }
     c.restore();
@@ -12850,12 +13022,25 @@ export class Renderer {
   // ========================
 
   drawWall(wall: DestructibleWall) {
+    this.trackProp(`w${wall.id}`, wall.alive, wall.x + wall.width / 2, wall.y + wall.height / 2, wall.width, wall.height, wall.material);
     if (!wall.alive) return;
     const c = this.ctx;
     const vis = WALL_VISUALS[wall.material] || WALL_VISUALS.CONCRETE;
     const [sx, sy] = this.worldToScreen(wall.x, wall.y);
     const w = wall.width;
     const h = wall.height;
+    // Facelift only: same rect, logic and damage values. Detail is drawn
+    // inside the collider so cover reads exactly where it blocks.
+    const horiz = w >= h;
+    const long = horiz ? w : h;
+    const short = horiz ? h : w;
+    const hash = (n: number) => {
+      const x = Math.sin((wall.id * 127.1 + n * 311.7) * 43758.5453) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    // Point along the wall: u = along long axis, v = across short axis.
+    const px = (u: number, v: number) => horiz ? sx + u : sx + v;
+    const py = (u: number, v: number) => horiz ? sy + v : sy + u;
 
     // Ambient glow (explosive barrels)
     if (vis.glowRadius > 0) {
@@ -12880,6 +13065,255 @@ export class Renderer {
     wallFace.addColorStop(1, vis.shadowColor);
     c.fillStyle = wallFace;
     c.fillRect(sx, sy, w, h);
+
+    // ── Material construction detail (clipped to the collider) ──
+    c.save();
+    c.beginPath();
+    c.rect(sx, sy, w, h);
+    c.clip();
+
+    if (wall.material === MaterialType.CONCRETE && wall.id % 3 === 0 && long >= 44) {
+      // Sandbag cover: offset rows of sagging bags, seam arc on each.
+      c.fillStyle = 'rgb(52,48,34)';
+      c.fillRect(sx, sy, w, h);
+      const rowH = Math.max(12, Math.min(20, short / 2));
+      const bagL = Math.max(26, Math.min(38, long / 3.5));
+      const rows = Math.ceil(short / rowH);
+      for (let r = 0; r < rows; r++) {
+        const v = r * rowH;
+        const off = (r % 2) * bagL * 0.5;
+        for (let u = -bagL + off, i = 0; u < long; u += bagL, i++) {
+          const t = hash(r * 31 + i * 7);
+          const tone = 0.82 + t * 0.3;
+          c.fillStyle = `rgb(${Math.round(104 * tone)},${Math.round(96 * tone)},${Math.round(70 * tone)})`;
+          c.strokeStyle = 'rgba(28,24,14,0.55)';
+          c.lineWidth = 1;
+          c.beginPath();
+          // Rounded bag, slightly squashed where the row above rests on it.
+          c.ellipse(px(u + bagL / 2, v + rowH / 2), py(u + bagL / 2, v + rowH / 2),
+            horiz ? bagL / 2 - 0.5 : rowH / 2 - 0.5,
+            horiz ? rowH / 2 - 0.5 : bagL / 2 - 0.5, 0, 0, Math.PI * 2);
+          c.fill();
+          c.stroke();
+          // Top highlight + stitched seam.
+          c.strokeStyle = 'rgba(232,220,180,0.28)';
+          c.beginPath();
+          c.ellipse(px(u + bagL / 2, v + rowH / 2), py(u + bagL / 2, v + rowH / 2),
+            horiz ? bagL / 2 - 3 : rowH / 2 - 3,
+            horiz ? rowH / 2 - 3 : bagL / 2 - 3, 0, Math.PI * 1.05, Math.PI * 1.75);
+          c.stroke();
+        }
+        // Shadow line under each course.
+        c.fillStyle = 'rgba(0,0,0,0.22)';
+        if (horiz) c.fillRect(sx, sy + v + rowH - 2, w, 2);
+        else c.fillRect(sx + v + rowH - 2, sy, 2, h);
+      }
+    } else if (wall.material === MaterialType.WOOD) {
+      // Plank barricade: boards along the long axis, diagonal braces, nails.
+      const planks = Math.max(2, Math.round(short / 11));
+      const pw = short / planks;
+      for (let i = 0; i < planks; i++) {
+        const t = hash(i * 13);
+        c.fillStyle = t > 0.5 ? 'rgba(255,214,160,0.10)' : 'rgba(40,18,4,0.14)';
+        if (horiz) c.fillRect(sx, sy + i * pw, w, pw);
+        else c.fillRect(sx + i * pw, sy, pw, h);
+        // Grain: two wavy seeded lines per board.
+        c.strokeStyle = 'rgba(74,40,12,0.35)';
+        c.lineWidth = 1;
+        for (let g = 0; g < 2; g++) {
+          const gv = i * pw + pw * (0.3 + g * 0.4);
+          c.beginPath();
+          for (let u = 0; u <= long; u += 14) {
+            const wob = Math.sin(u * 0.09 + hash(i * 7 + g) * 9) * 1.2;
+            const X = px(u, gv + wob), Y = py(u, gv + wob);
+            if (u === 0) c.moveTo(X, Y); else c.lineTo(X, Y);
+          }
+          c.stroke();
+        }
+        // Board seam.
+        c.fillStyle = 'rgba(24,10,2,0.65)';
+        if (horiz) c.fillRect(sx, sy + (i + 1) * pw - 1, w, 1.5);
+        else c.fillRect(sx + (i + 1) * pw - 1, sy, 1.5, h);
+      }
+      // Cross braces every ~56px, nailed at both ends.
+      const braces = Math.max(1, Math.round(long / 56));
+      for (let b = 0; b < braces; b++) {
+        const u0 = (b + 0.12) * (long / braces);
+        const u1 = (b + 0.88) * (long / braces);
+        c.strokeStyle = 'rgba(58,30,10,0.85)';
+        c.lineWidth = Math.max(4, Math.min(7, short * 0.2));
+        c.beginPath();
+        c.moveTo(px(u0, 2), py(u0, 2));
+        c.lineTo(px(u1, short - 2), py(u1, short - 2));
+        c.stroke();
+        c.strokeStyle = 'rgba(255,214,160,0.18)';
+        c.lineWidth = 1;
+        c.beginPath();
+        c.moveTo(px(u0, 1), py(u0, 1));
+        c.lineTo(px(u1, short - 3), py(u1, short - 3));
+        c.stroke();
+        c.fillStyle = 'rgba(210,210,215,0.8)';
+        for (const [nu, nv] of [[u0, 4], [u1, short - 4]] as const) {
+          c.beginPath();
+          c.arc(px(nu, nv), py(nu, nv), 1.4, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+    } else if (wall.material === MaterialType.METAL) {
+      // Corrugated plate barricade: ribs, weld seam, rivets, rust weep.
+      for (let u = 4; u < long; u += 10) {
+        c.fillStyle = 'rgba(255,255,255,0.10)';
+        if (horiz) c.fillRect(sx + u, sy, 2, h); else c.fillRect(sx, sy + u, w, 2);
+        c.fillStyle = 'rgba(0,0,0,0.20)';
+        if (horiz) c.fillRect(sx + u + 3, sy, 2, h); else c.fillRect(sx, sy + u + 3, w, 2);
+      }
+      // Weld seam across the middle.
+      c.fillStyle = 'rgba(0,0,0,0.35)';
+      if (horiz) c.fillRect(sx, sy + h / 2 - 0.75, w, 1.5);
+      else c.fillRect(sx + w / 2 - 0.75, sy, 1.5, h);
+      c.fillStyle = 'rgba(255,255,255,0.12)';
+      if (horiz) c.fillRect(sx, sy + h / 2 + 0.75, w, 1);
+      else c.fillRect(sx + w / 2 + 0.75, sy, 1, h);
+      // Rivet rows along both long edges.
+      c.fillStyle = 'rgba(205,220,235,0.55)';
+      for (let u = 6; u < long - 3; u += 22) {
+        for (const v of [4, short - 4]) {
+          c.beginPath();
+          c.arc(px(u, v), py(u, v), 1.6, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+      // Rust streaks bleeding from a few rivets.
+      for (let i = 0; i < 4; i++) {
+        const u = 8 + hash(i * 17) * Math.max(1, long - 16);
+        const len = short * (0.35 + hash(i * 23) * 0.5);
+        c.fillStyle = 'rgba(146,78,36,0.20)';
+        if (horiz) c.fillRect(sx + u, sy + 4, 2.5, len);
+        else c.fillRect(sx + 4, sy + u, len, 2.5);
+      }
+    } else if (wall.material === MaterialType.GLASS) {
+      // Framed panes with a double shine.
+      const panes = Math.max(1, Math.round(long / 30));
+      c.fillStyle = 'rgba(10,18,24,0.55)';
+      for (let i = 1; i < panes; i++) {
+        const u = (i * long) / panes;
+        if (horiz) c.fillRect(sx + u - 1, sy, 2, h);
+        else c.fillRect(sx, sy + u - 1, w, 2);
+      }
+      if (horiz) c.fillRect(sx, sy + h / 2 - 1, w, 2);
+      else c.fillRect(sx + w / 2 - 1, sy, 2, h);
+      c.strokeStyle = 'rgba(255,255,255,0.16)';
+      c.lineWidth = 3;
+      c.beginPath();
+      c.moveTo(px(long * 0.12, short * 0.95), py(long * 0.12, short * 0.95));
+      c.lineTo(px(long * 0.45, short * 0.05), py(long * 0.45, short * 0.05));
+      c.stroke();
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.moveTo(px(long * 0.52, short * 0.95), py(long * 0.52, short * 0.95));
+      c.lineTo(px(long * 0.78, short * 0.05), py(long * 0.78, short * 0.05));
+      c.stroke();
+    } else if (wall.material === MaterialType.EXPLOSIVE) {
+      // Hazard band along the base, warning triangle centred.
+      const band = Math.min(9, short * 0.3);
+      c.save();
+      c.beginPath();
+      if (horiz) c.rect(sx, sy + h - band, w, band);
+      else c.rect(sx + w - band, sy, band, h);
+      c.clip();
+      c.fillStyle = 'rgba(20,16,4,0.75)';
+      c.fillRect(sx, sy, w, h);
+      c.strokeStyle = 'rgba(255,200,0,0.55)';
+      c.lineWidth = 4;
+      for (let u = -short; u < long + short; u += 12) {
+        c.beginPath();
+        c.moveTo(px(u, short), py(u, short));
+        c.lineTo(px(u + band, short - band), py(u + band, short - band));
+        c.stroke();
+      }
+      c.restore();
+      const cx = sx + w / 2;
+      const cy = sy + h / 2;
+      c.fillStyle = 'rgba(255,200,0,0.5)';
+      c.beginPath();
+      c.moveTo(cx, cy - 6);
+      c.lineTo(cx - 5, cy + 4);
+      c.lineTo(cx + 5, cy + 4);
+      c.closePath();
+      c.fill();
+      c.fillStyle = 'rgba(20,16,4,0.9)';
+      c.fillRect(cx - 0.75, cy - 2.5, 1.5, 4);
+      c.fillRect(cx - 0.75, cy + 2, 1.5, 1.5);
+    } else {
+      // Ruined building wall: offset block courses, spalls, chipped crown.
+      const rowH = Math.max(10, Math.min(17, short / 2));
+      const blockL = Math.max(22, Math.min(36, long / 3.5));
+      const rows = Math.ceil(short / rowH);
+      for (let r = 0; r < rows; r++) {
+        const v = r * rowH;
+        const off = (r % 2) * blockL * 0.5;
+        for (let u = -blockL + off, i = 0; u < long; u += blockL, i++) {
+          const t = hash(r * 41 + i * 11);
+          c.fillStyle = t > 0.55 ? `rgba(255,255,255,${0.03 + t * 0.05})` : `rgba(0,0,0,${0.04 + t * 0.07})`;
+          if (horiz) c.fillRect(sx + u, sy + v, blockL, rowH);
+          else c.fillRect(sx + v, sy + u, rowH, blockL);
+          // Mortar joint.
+          c.fillStyle = 'rgba(12,12,14,0.5)';
+          if (horiz) c.fillRect(sx + u + blockL - 1, sy + v, 1.5, rowH);
+          else c.fillRect(sx + v, sy + u + blockL - 1, rowH, 1.5);
+        }
+        c.fillStyle = 'rgba(12,12,14,0.55)';
+        if (horiz) c.fillRect(sx, sy + v + rowH - 1, w, 1.5);
+        else c.fillRect(sx + v + rowH - 1, sy, 1.5, h);
+        c.fillStyle = 'rgba(255,255,255,0.07)';
+        if (horiz) c.fillRect(sx, sy + v, w, 1);
+        else c.fillRect(sx + v, sy, 1, h);
+      }
+      // Spalled patches where the face has blown off.
+      for (let i = 0; i < 3; i++) {
+        const u = hash(i * 19) * long;
+        const v = hash(i * 29) * short;
+        const rad = 3 + hash(i * 37) * Math.min(7, short * 0.22);
+        c.fillStyle = 'rgba(18,17,16,0.35)';
+        c.beginPath();
+        c.ellipse(px(u, v), py(u, v), horiz ? rad * 1.5 : rad, horiz ? rad : rad * 1.5, 0, 0, Math.PI * 2);
+        c.fill();
+        c.strokeStyle = 'rgba(255,255,255,0.10)';
+        c.lineWidth = 1;
+        c.stroke();
+      }
+      // Chipped crown: dark notches bitten out of the top edge (inside rect).
+      c.fillStyle = 'rgba(10,10,12,0.45)';
+      for (let u = 6; u < long - 4; u += 13) {
+        if (hash(u) < 0.45) continue;
+        const nw = 4 + hash(u * 3) * 6;
+        const nd = 2 + hash(u * 5) * 3.5;
+        c.beginPath();
+        c.moveTo(px(u, 0), py(u, 0));
+        c.lineTo(px(u + nw / 2, nd), py(u + nw / 2, nd));
+        c.lineTo(px(u + nw, 0), py(u + nw, 0));
+        c.closePath();
+        c.fill();
+      }
+      // One bent rebar whisker near a spall on longer walls.
+      if (long >= 70) {
+        const u = long * (0.25 + hash(3) * 0.5);
+        c.strokeStyle = 'rgba(150,84,40,0.75)';
+        c.lineWidth = 1.4;
+        c.beginPath();
+        c.moveTo(px(u, short * 0.45), py(u, short * 0.45));
+        c.lineTo(px(u + 7, short * 0.45 - 4), py(u + 7, short * 0.45 - 4));
+        c.lineTo(px(u + 11, short * 0.45 - 2), py(u + 11, short * 0.45 - 2));
+        c.stroke();
+      }
+    }
+    // Grime settling at the base, whichever the material.
+    const grime = c.createLinearGradient(sx, sy + h * 0.72, sx, sy + h);
+    grime.addColorStop(0, 'rgba(0,0,0,0)');
+    grime.addColorStop(1, 'rgba(0,0,0,0.28)');
+    c.fillStyle = grime;
+    c.fillRect(sx, sy + h * 0.72, w, h * 0.28);
+    c.restore();
 
     // Damage phase overlay
     if (wall.damagePhase >= 1) {
@@ -12954,59 +13388,6 @@ export class Renderer {
     // Clear shadow
     c.shadowColor = 'transparent';
     c.shadowBlur = 0;
-
-    // Material-specific details
-    if (wall.material === MaterialType.WOOD) {
-      // Wood grain lines
-      c.strokeStyle = 'rgba(90,50,15,0.15)';
-      c.lineWidth = 1;
-      for (let i = 0; i < 3; i++) {
-        const gy = sy + (h * (i + 1)) / 4;
-        c.beginPath();
-        c.moveTo(sx + 2, gy);
-        c.lineTo(sx + w - 2, gy);
-        c.stroke();
-      }
-    } else if (wall.material === MaterialType.METAL) {
-      // Rivet dots
-      c.fillStyle = 'rgba(200,220,255,0.2)';
-      const r = 2;
-      c.beginPath();
-      c.arc(sx + 5, sy + 5, r, 0, Math.PI * 2);
-      c.arc(sx + w - 5, sy + 5, r, 0, Math.PI * 2);
-      c.arc(sx + 5, sy + h - 5, r, 0, Math.PI * 2);
-      c.arc(sx + w - 5, sy + h - 5, r, 0, Math.PI * 2);
-      c.fill();
-    } else if (wall.material === MaterialType.GLASS) {
-      // Diagonal shine line
-      c.strokeStyle = 'rgba(255,255,255,0.15)';
-      c.lineWidth = 1;
-      c.beginPath();
-      c.moveTo(sx + w * 0.2, sy + h * 0.1);
-      c.lineTo(sx + w * 0.8, sy + h * 0.9);
-      c.stroke();
-    } else if (wall.material === MaterialType.EXPLOSIVE) {
-      // Hazard stripes
-      c.strokeStyle = 'rgba(255,200,0,0.3)';
-      c.lineWidth = 2;
-      for (let i = 0; i < 3; i++) {
-        const gx = sx + (w * (i + 1)) / 4;
-        c.beginPath();
-        c.moveTo(gx, sy + 3);
-        c.lineTo(gx, sy + h - 3);
-        c.stroke();
-      }
-      // Warning icon (simple triangle)
-      const cx = sx + w / 2;
-      const cy = sy + h / 2;
-      c.fillStyle = 'rgba(255,200,0,0.4)';
-      c.beginPath();
-      c.moveTo(cx, cy - 6);
-      c.lineTo(cx - 5, cy + 4);
-      c.lineTo(cx + 5, cy + 4);
-      c.closePath();
-      c.fill();
-    }
   }
 
   // ===== Phase 35 — Environmental Clutter =====
@@ -13030,6 +13411,7 @@ export class Renderer {
   }
 
   drawClutter(cl: ClutterProp) {
+    this.trackProp(`c${cl.id}`, cl.alive, cl.x + cl.width / 2, cl.y + cl.height / 2, cl.width, cl.height, cl.clutterType);
     if (!cl.alive) return;
     const c = this.ctx;
     const [sx, sy] = this.worldToScreen(cl.x + cl.width / 2, cl.y + cl.height / 2);
@@ -18411,6 +18793,7 @@ export class Renderer {
     accentHex: string, badge: string, info: KitInfo, altLine: string | undefined, t: number
   ) {
     const B = BLUEPRINT_THEME;
+    const panelAccent = this.blueprintAccent(accentHex, false, true);
     // panel body
     c.fillStyle = B.panelFill;
     this.roundRect(c, r.x, r.y, r.w, r.h, 6); c.fill();
@@ -18425,7 +18808,7 @@ export class Renderer {
     const nameSz = Math.max(15, Math.min(r.w * 0.06, 26));
     c.textAlign = 'left'; c.textBaseline = 'middle';
     c.font = `${nameSz * 1.15}px ${B.displayFont}`;
-    c.fillStyle = accentHex;
+    c.fillStyle = panelAccent;
     c.fillText(icon, r.x + pad, y);
     const nameX = r.x + pad + nameSz * 1.7;
     c.font = `700 ${nameSz}px ${B.displayFont}`;
@@ -18437,7 +18820,7 @@ export class Renderer {
       const bw = c.measureText(badge).width + 16;
       c.fillStyle = `rgba(${B.green},0.14)`;
       this.roundRect(c, r.x + r.w - pad - bw, y - nameSz * 0.42, bw, nameSz * 0.84, 3); c.fill();
-      c.fillStyle = accentHex; c.textAlign = 'center';
+      c.fillStyle = panelAccent; c.textAlign = 'center';
       c.fillText(badge, r.x + r.w - pad - bw / 2, y + 1);
       c.textAlign = 'left';
     }
@@ -18461,7 +18844,7 @@ export class Renderer {
     for (const [label, textBody] of sections) {
       c.textAlign = 'left';
       c.font = `700 ${labelSz}px ${B.monoFont}`;
-      c.fillStyle = accentHex;
+      c.fillStyle = panelAccent;
       this.drawSpacedText(c, label, r.x + pad, y + labelSz, labelSz * 0.12, 'left');
       y += labelSz * 1.5;
       c.font = `${bodySz}px ${B.displayFont}`;
@@ -18671,6 +19054,17 @@ export class Renderer {
     c.stroke();
   }
 
+  /** Collapse vivid catalog colours into the Workshop's restrained survey-plate palette. */
+  private blueprintAccent(source: string, selected: boolean, hovered: boolean): string {
+    if (selected) return BLUEPRINT_THEME.amber;
+    if (hovered) return BLUEPRINT_THEME.greenHex;
+    const rgb = source.replace('#', '').match(/.{2}/g)?.map(v => parseInt(v, 16)) ?? [57, 255, 138];
+    const [red, green, blue] = rgb;
+    // Ordnance danger remains legible, but is kept dim and dusty rather than neon.
+    if (red > green * 1.15 && red > blue * 1.2) return '#B85A55';
+    return '#79B894';
+  }
+
   /** Blueprint spec card used for ordnance + gadgets. */
   private drawBlueprintCard(
     c: CanvasRenderingContext2D, r: Rect,
@@ -18680,7 +19074,11 @@ export class Renderer {
   ) {
     const B = BLUEPRINT_THEME;
     const accentRgb = this.hexToRgb(o.accent);
-    const accent = o.accent;
+    // Catalog colours identify the item, but should not turn the Arsenal into
+    // a rainbow. Keep the system language steel + phosphor; reserve amber for
+    // selected/equipped states and a restrained red only for danger identity.
+    const accent = this.blueprintAccent(o.accent, o.selected, o.hovered);
+    const accentRgbMuted = this.hexToRgb(accent);
 
     // ---- Card body (matched to the TEETH doctrine-card tone) ----
     c.fillStyle = o.selected ? 'rgba(20,26,20,0.96)' : o.hovered ? 'rgba(14,20,16,0.95)' : 'rgba(6,10,8,0.9)';
@@ -18688,7 +19086,7 @@ export class Renderer {
     // Border + selection glow
     c.save();
     if (o.selected) { c.shadowColor = accent; c.shadowBlur = 20; }
-    else if (o.hovered) { c.shadowColor = `rgba(${accentRgb},0.5)`; c.shadowBlur = 8; }
+    else if (o.hovered) { c.shadowColor = `rgba(${accentRgbMuted},0.5)`; c.shadowBlur = 8; }
     c.lineWidth = o.selected ? 3 : o.hovered ? 2 : 1;
     c.strokeStyle = (o.selected || o.hovered)
       ? accent
@@ -18715,8 +19113,8 @@ export class Renderer {
       // icon disc
       c.beginPath();
       c.arc(tDisc, tCy, tIcon * 0.72, 0, Math.PI * 2);
-      c.fillStyle = `rgba(${accentRgb},0.12)`; c.fill();
-      c.strokeStyle = `rgba(${accentRgb},${o.locked ? 0.35 : 0.6})`; c.lineWidth = 1; c.stroke();
+      c.fillStyle = `rgba(${accentRgbMuted},0.12)`; c.fill();
+      c.strokeStyle = `rgba(${accentRgbMuted},${o.locked ? 0.35 : 0.6})`; c.lineWidth = 1; c.stroke();
       c.font = `${tIcon}px ${B.displayFont}`;
       c.textAlign = 'center'; c.textBaseline = 'middle';
       c.globalAlpha = o.locked ? 0.5 : 1;
@@ -18779,9 +19177,9 @@ export class Renderer {
     const idisc = r.x + pad + iconSz * 0.7;
     c.beginPath();
     c.arc(idisc, cyIcon, iconSz * 0.72, 0, Math.PI * 2);
-    c.fillStyle = `rgba(${accentRgb},0.12)`;
+    c.fillStyle = `rgba(${accentRgbMuted},0.12)`;
     c.fill();
-    c.strokeStyle = `rgba(${accentRgb},${o.locked ? 0.35 : 0.6})`;
+    c.strokeStyle = `rgba(${accentRgbMuted},${o.locked ? 0.35 : 0.6})`;
     c.lineWidth = 1;
     c.stroke();
     c.font = `${iconSz}px ${B.displayFont}`;
@@ -18865,8 +19263,10 @@ export class Renderer {
     const B = BLUEPRINT_THEME;
     const ord = ORDNANCE_CATALOG.find(o => o.type === profile.equippedPowerWeapon) ?? ORDNANCE_CATALOG[0];
     const gad = GADGET_CATALOG.find(g => g.type === profile.equippedGadget) ?? GADGET_CATALOG[0];
-    const ordRgb = this.hexToRgb(ord.color);
-    const gadRgb = this.hexToRgb(gad.color);
+    const ordAccent = this.blueprintAccent(ord.color, false, false);
+    const gadAccent = BLUEPRINT_THEME.cyan;
+    const ordRgb = this.hexToRgb(ordAccent);
+    const gadRgb = this.hexToRgb(gadAccent);
     const flash = forge.confirmTimer > 0 ? Math.max(0, forge.confirmTimer / 0.5) : 0;
 
     c.save();
@@ -18907,20 +19307,33 @@ export class Renderer {
     c.strokeStyle = `rgba(${B.green},0.5)`; c.lineWidth = 1;
     c.beginPath(); c.moveTo(r.x + 2, sweepY); c.lineTo(r.x + r.w - 2, sweepY); c.stroke();
 
-    // ---- wireframe tank (orthographic top-down) ----
+    // ---- player tank wireframe (top-down) ----
+    // The silhouette deliberately follows the live player model: broad twin
+    // treads, a tapered central hull, rear engine deck, turret ring and a long
+    // forward cannon. It reads as a tank first, not as an abstract blueprint.
     c.translate(cx, cyc);
-    const hullW = unit * 0.62, hullH = unit * 0.92;
-    const treadW = unit * 0.2;
+    const hullW = unit * 0.68, hullH = unit * 0.84;
+    const treadW = unit * 0.19;
+    const treadGap = unit * 0.04;
     c.lineJoin = 'round';
-    // treads
-    c.strokeStyle = `rgba(${B.green},0.8)`; c.lineWidth = 1.5;
+    c.lineCap = 'round';
+    // Soft ghost plate gives the laser lines a little depth without becoming a
+    // filled cartoon model.
+    c.fillStyle = 'rgba(22,52,35,0.2)';
+    c.beginPath();
+    c.moveTo(-hullW * 0.34, -hullH * 0.5); c.lineTo(hullW * 0.34, -hullH * 0.5);
+    c.lineTo(hullW * 0.5, -hullH * 0.3); c.lineTo(hullW * 0.5, hullH * 0.37);
+    c.lineTo(hullW * 0.3, hullH * 0.5); c.lineTo(-hullW * 0.3, hullH * 0.5);
+    c.lineTo(-hullW * 0.5, hullH * 0.37); c.lineTo(-hullW * 0.5, -hullH * 0.3);
+    c.closePath(); c.fill();
+    // treads: long armored blocks with repeated cleats
+    c.strokeStyle = `rgba(${B.green},0.78)`; c.lineWidth = 1.6;
     for (const sgn of [-1, 1]) {
-      const tx = sgn * (hullW / 2 + treadW / 2) + (sgn * -treadW * 0.05);
-      this.roundRect(c, tx - treadW / 2, -hullH / 2, treadW, hullH, 4);
+      const tx = sgn * (hullW / 2 + treadW / 2 + treadGap);
+      this.roundRect(c, tx - treadW / 2, -hullH / 2, treadW, hullH, 5);
       c.stroke();
-      // tread rungs
       c.strokeStyle = `rgba(${B.green},0.4)`; c.lineWidth = 1;
-      const rungs = 9;
+      const rungs = 10;
       c.beginPath();
       for (let i = 1; i < rungs; i++) {
         const yy = -hullH / 2 + (hullH / rungs) * i;
@@ -18928,32 +19341,54 @@ export class Renderer {
       }
       c.stroke();
       c.strokeStyle = `rgba(${B.green},0.8)`; c.lineWidth = 1.5;
+      c.beginPath();
+      c.arc(tx, -hullH * 0.35, treadW * 0.23, 0, Math.PI * 2);
+      c.arc(tx, hullH * 0.34, treadW * 0.23, 0, Math.PI * 2); c.stroke();
     }
-    // hull
+    // tapered hull and sloped glacis
     c.strokeStyle = B.greenHex;
     c.shadowColor = B.greenGlow; c.shadowBlur = 8;
     c.lineWidth = 2;
-    this.roundRect(c, -hullW / 2, -hullH / 2, hullW, hullH, 6);
+    c.beginPath();
+    c.moveTo(-hullW * 0.32, -hullH * 0.5);
+    c.lineTo(hullW * 0.32, -hullH * 0.5);
+    c.lineTo(hullW * 0.47, -hullH * 0.28);
+    c.lineTo(hullW * 0.43, hullH * 0.28);
+    c.lineTo(hullW * 0.27, hullH * 0.5);
+    c.lineTo(-hullW * 0.27, hullH * 0.5);
+    c.lineTo(-hullW * 0.43, hullH * 0.28);
+    c.lineTo(-hullW * 0.47, -hullH * 0.28);
+    c.closePath();
     c.stroke();
     c.shadowBlur = 0;
-    // hull centre line + rivets
+    // armor seams and rear engine deck
     c.strokeStyle = `rgba(${B.green},0.3)`; c.lineWidth = 1;
-    c.beginPath(); c.moveTo(0, -hullH / 2); c.lineTo(0, hullH / 2); c.stroke();
-    // turret ring (gadget-tinted)
-    const turR = unit * 0.3;
+    c.beginPath(); c.moveTo(0, -hullH * 0.48); c.lineTo(0, hullH * 0.48);
+    c.moveTo(-hullW * 0.38, hullH * 0.26); c.lineTo(hullW * 0.38, hullH * 0.26); c.stroke();
+    c.strokeStyle = `rgba(${B.green},0.55)`;
+    for (const ex of [-1, 1]) {
+      this.roundRect(c, ex * hullW * 0.17 - unit * 0.045, hullH * 0.29, unit * 0.09, hullH * 0.13, 2); c.stroke();
+    }
+    // turret ring + angular turret cheeks
+    const turR = unit * 0.27;
     c.strokeStyle = `rgba(${gadRgb},0.9)`; c.lineWidth = 1.8;
     c.shadowColor = `rgba(${gadRgb},0.5)`; c.shadowBlur = 10;
     c.beginPath(); c.arc(0, 0, turR, 0, Math.PI * 2); c.stroke();
     c.shadowBlur = 0;
     c.strokeStyle = `rgba(${gadRgb},0.45)`; c.lineWidth = 1;
     c.beginPath(); c.arc(0, 0, turR * 0.62, 0, Math.PI * 2); c.stroke();
-    // barrel (ordnance-tinted) pointing up
-    const barL = unit * 0.72, barW2 = unit * 0.1;
+    c.beginPath();
+    c.moveTo(-turR * 0.78, turR * 0.42); c.lineTo(-turR * 0.55, turR * 0.84);
+    c.lineTo(turR * 0.55, turR * 0.84); c.lineTo(turR * 0.78, turR * 0.42); c.stroke();
+    // long forward barrel and muzzle brake
+    const barL = unit * 0.72, barW2 = unit * 0.095;
     c.fillStyle = `rgba(${ordRgb},0.16)`;
     c.strokeStyle = `rgba(${ordRgb},0.95)`; c.lineWidth = 2;
     c.shadowColor = `rgba(${ordRgb},0.55)`; c.shadowBlur = 10;
-    this.roundRect(c, -barW2 / 2, -turR - barL, barW2, barL + turR * 0.4, 3);
+    this.roundRect(c, -barW2 / 2, -turR - barL, barW2, barL + turR * 0.45, 2);
     c.fill(); c.stroke();
+    c.lineWidth = 1;
+    c.beginPath(); c.moveTo(-barW2 * 0.85, -turR - barL * 0.82); c.lineTo(barW2 * 0.85, -turR - barL * 0.82); c.stroke();
     // muzzle glow (pulses; flares on confirm)
     const mpulse = 0.5 + 0.5 * Math.sin(t * 3);
     c.fillStyle = `rgba(${ordRgb},${0.4 + mpulse * 0.3 + flash * 0.3})`;
@@ -18962,18 +19397,18 @@ export class Renderer {
     // ordnance icon on the turret
     c.font = `${turR * 0.9}px ${B.displayFont}`;
     c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillStyle = ord.color;
+    c.fillStyle = ordAccent;
     c.fillText(ord.icon, 0, 1);
     c.restore(); // end clip + translate
 
     // ---- leader-line callouts (drawn in panel space) ----
     // ORDNANCE callout (upper-left)
     const ordAnchor = { x: cx - unit * 0.05, y: cyc - unit * 0.62 };
-    this.drawCallout(c, r, ordAnchor, 'left', innerY, 'ORDNANCE', ord.name, ord.icon, ord.color,
+    this.drawCallout(c, r, ordAnchor, 'left', innerY, 'ORDNANCE', ord.name, ord.icon, ordAccent,
       ord.endgameLocked ? 'SEALED' : 'ARMED', flash);
     // GADGET callout (lower-right)
     this.drawCallout(c, r, { x: cx + unit * 0.28, y: cyc + unit * 0.05 }, 'right', innerY,
-      'FIELD GADGET', gad.name, gad.icon, gad.color, gad.keyHint, 0);
+      'FIELD GADGET', gad.name, gad.icon, gadAccent, gad.keyHint, 0);
 
     // ---- module readout strip (bottom) ----
     const stripY = r.y + r.h * 0.82;
@@ -19044,9 +19479,9 @@ export class Renderer {
   ) {
     const B = BLUEPRINT_THEME;
     const cells = [
-      { k: 'ORDNANCE', v: ord.name, col: ord.color },
+      { k: 'ORDNANCE', v: ord.name, col: this.blueprintAccent(ord.color, false, false) },
       { k: 'RARITY', v: ord.rarity, col: B.greenHex },
-      { k: 'GADGET', v: gad.name, col: gad.color },
+      { k: 'GADGET', v: gad.name, col: BLUEPRINT_THEME.cyan },
       { k: 'CONTROL', v: gad.keyHint, col: B.cyan },
     ];
     const cw = w / cells.length;

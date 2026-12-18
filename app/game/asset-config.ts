@@ -1570,6 +1570,12 @@ export const PARTICLE_PRESETS: Record<string, ParticlePreset> = {
     colors: ['#8899AA', '#667788', '#AABBCC', '#4A5568', '#CCDDEE'],
     sizeRange: [2, 6], speedRange: [100, 320], lifeRange: [0.3, 0.8], count: 15, gravity: 350,
   },
+  // Enemy death scrap — bright steel shards that arc toward the player like
+  // magnetized wreckage before fading. Cosmetic only; salvage economy is unchanged.
+  DEATH_SCRAP: {
+    colors: ['#E7F7FF', '#B8D5E3', '#7A96A5', '#FFD36A', '#5EE7FF', '#FFFFFF'],
+    sizeRange: [2, 6], speedRange: [150, 430], lifeRange: [0.55, 1.15], count: 18, gravity: 55,
+  },
   GLASS_SHATTER: {
     colors: ['#CCEEFF', '#AADDFF', '#FFFFFF', '#88CCEE', '#DDEEFF'],
     sizeRange: [1, 4], speedRange: [150, 450], lifeRange: [0.15, 0.5], count: 30, gravity: 200,
@@ -5928,7 +5934,12 @@ export const RIG_IDENTITIES: Record<RigId, RigIdentity> = {
 
 /** Order used for any rig selection layout. Hidden rigs (RIG_UNLOCKS hiddenRig) are
  *  appended only when unlocked. */
-export const RIG_ORDER: RigId[] = ['BLUE', 'YELLOW', 'RED', 'PACKHUNTER', 'BEHEMOTH', 'TEMPEST', 'JACKAL', 'SARGE', 'MASTODON'];
+export const RIG_ORDER: RigId[] = ['BLUE', 'YELLOW', 'RED', 'PACKHUNTER', 'BEHEMOTH', 'TEMPEST', 'JACKAL'];
+
+/** Temporarily disabled rigs (14 Dec 2026): kits stay in the code, but these rigs are
+ *  not listed, cannot be equipped, and stay locked even for bundle owners and the
+ *  playtest override. Remove an id here (and restore it to RIG_ORDER) to re-enable it. */
+export const DISABLED_RIG_IDS: RigId[] = ['SARGE', 'MASTODON'];
 
 // ===== RIG UNLOCKS — SINGLE SOURCE OF TRUTH (Stage 1 rewrite) =====
 // Base rigs are owned on first play. Every other rig unlocks the moment its profile stat

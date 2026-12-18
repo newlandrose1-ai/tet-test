@@ -4,7 +4,7 @@
  */
 import type { PlayerProfile, SigilMetric, SigilLevelProgress, WeaponSlot, OrdnanceModifier, ProfileEquipmentUsage } from './types';
 import { PowerWeaponType, GadgetType, DEFAULT_KEY_BINDINGS, KEY_FRAGMENT_ORDER } from './types';
-import { ORDNANCE_CATALOG, GADGET_CATALOG, SKIRMISH_TIERS } from './asset-config';
+import { ORDNANCE_CATALOG, GADGET_CATALOG, SKIRMISH_TIERS, DISABLED_RIG_IDS } from './asset-config';
 import {
   addLifetimePlaytime,
   legacyProgressToPlaytime,
@@ -352,8 +352,10 @@ export function loadProfile(): PlayerProfile {
         && ![GadgetType.BULWARK, GadgetType.SKIFF, GadgetType.WIRE_TRACK].includes(parsed.equippedGadget))
         ? parsed.equippedGadget
         : def.equippedGadget,
-      // Rig identity — validate; unknown/legacy → null (neutral).
+      // Rig identity — validate; unknown/legacy → null (neutral). A temporarily
+      // disabled rig (DISABLED_RIG_IDS) is unequipped on load, never restored.
       equippedRig: VALID_RIGS.includes(parsed.equippedRig)
+        && !(DISABLED_RIG_IDS as readonly string[]).includes(parsed.equippedRig)
         ? parsed.equippedRig
         : def.equippedRig,
       // Never restore paid access from a client-editable localStorage value.
@@ -785,6 +787,7 @@ export function setRig(
   id: string | null,
 ): PlayerProfile {
   if (id !== null && !VALID_RIGS.includes(id)) return profile;
+  if (id !== null && (DISABLED_RIG_IDS as readonly string[]).includes(id)) return profile;
   return { ...profile, equippedRig: id };
 }
 

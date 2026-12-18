@@ -39,7 +39,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata = {
-  metadataBase: new URL('https://thefineline.io'),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000'),
   title: 'HELLSHOCK',
   description: 'Aggression Survival Engine - Power comes from risk. Survival comes from aggression. Healing comes from offense.',
   icons: {

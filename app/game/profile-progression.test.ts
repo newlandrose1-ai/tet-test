@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { GadgetType, PowerWeaponType, sigilTier } from './types';
 import { SIGIL_DEFS } from './asset-config';
-import { isRigUnlocked } from './rig-unlocks';
+import { isRigUnlocked, isRigListed } from './rig-unlocks';
 import {
   claimRunFinalization,
   operatorProgressFromPlaytime,
@@ -17,6 +17,7 @@ import {
   recordOrdnanceKill,
   recordPlaytime,
   saveProfile,
+  setRig,
 } from './player-profile';
 
 class MemoryStorage {
@@ -254,7 +255,7 @@ test('Avarice mastery remains tied to Pit-only score', () => {
   assert.equal(avarice.boon.key, 'scoreMult');
 });
 
-test('playtest override unlocks Sarge and Mastodon without granting bundle ownership', () => {
+test('Sarge and Mastodon are disabled even with the playtest override or bundle ownership', () => {
   const previous = process.env.NEXT_PUBLIC_PLAYTEST_UNLOCK_PAID_RIGS;
   delete process.env.NEXT_PUBLIC_PLAYTEST_UNLOCK_PAID_RIGS;
   try {
@@ -263,10 +264,16 @@ test('playtest override unlocks Sarge and Mastodon without granting bundle owner
     assert.equal(isRigUnlocked(profile, 'SARGE'), false);
     assert.equal(isRigUnlocked(profile, 'MASTODON'), false);
 
+    // Neither the playtest override nor owning the bundle re-enables a disabled rig,
+    // and disabled rigs are not listed or equippable.
     process.env.NEXT_PUBLIC_PLAYTEST_UNLOCK_PAID_RIGS = 'true';
-    assert.equal(isRigUnlocked(profile, 'SARGE'), true);
-    assert.equal(isRigUnlocked(profile, 'MASTODON'), true);
-    assert.equal(profile.paidRigBundleOwned, false);
+    profile.paidRigBundleOwned = true;
+    assert.equal(isRigUnlocked(profile, 'SARGE'), false);
+    assert.equal(isRigUnlocked(profile, 'MASTODON'), false);
+    assert.equal(isRigListed(profile, 'SARGE'), false);
+    assert.equal(isRigListed(profile, 'MASTODON'), false);
+    assert.equal(setRig(profile, 'SARGE').equippedRig, profile.equippedRig);
+    assert.equal(setRig(profile, 'MASTODON').equippedRig, profile.equippedRig);
   } finally {
     if (previous === undefined) delete process.env.NEXT_PUBLIC_PLAYTEST_UNLOCK_PAID_RIGS;
     else process.env.NEXT_PUBLIC_PLAYTEST_UNLOCK_PAID_RIGS = previous;

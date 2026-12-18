@@ -8467,6 +8467,7 @@ export class GameEngine {
       this.spawnParticlesAt(enemy.x, enemy.y, 'DEVOUR_GORE');
       this.spawnParticlesAt(enemy.x, enemy.y, 'DEVOUR_SPARKS');
       this.spawnChunkParticles(enemy.x, enemy.y, 'DEVOUR_BONE');
+      this.spawnChunkParticles(enemy.x, enemy.y, 'DEATH_SCRAP');
     }
 
     // Saw-claw rake slash — twin serrated arcs in the bite direction
@@ -24764,6 +24765,20 @@ export class GameEngine {
     let w = 0;
     for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
+      // Death scrap is pulled toward the player like magnetized wreckage. This
+      // is deliberately particle-only: it never becomes a pickup and never
+      // changes salvage, score, collision, or damage rules.
+      if (p.type === 'DEATH_SCRAP' && this.player?.alive) {
+        const dx = this.player.x - p.x;
+        const dy = this.player.y - p.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const pull = Math.min(1800, 520 + d * 1.8);
+        p.vx += (dx / d) * pull * dt;
+        p.vy += (dy / d) * pull * dt;
+        const damp = Math.pow(0.16, dt);
+        p.vx *= damp;
+        p.vy *= damp;
+      }
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       const preset = presetCache[p.type] ?? (presetCache[p.type] = PARTICLE_PRESETS[p.type]);
@@ -25047,6 +25062,7 @@ export class GameEngine {
     this.juiceFX.sparkBurst(e.x, e.y, heavy ? D.emberHeavy : D.emberSmall, 0, D.emberSpeed, D.emberLife, D.emberRgb);
     this.juiceFX.sparkBurst(e.x, e.y, heavy ? D.emberHeavy : D.emberSmall, Math.PI, D.emberSpeed, D.emberLife, D.emberRgb);
     this.spawnMuzzleLight(e.x, e.y, e.radius * (heavy ? 4 : 3), heavy ? 0.16 : 0.1, [255, 170, 80]);
+    this.spawnChunkParticles(e.x, e.y, 'DEATH_SCRAP');
     this.goreKill(e.x, e.y, e.radius, e.angle, tint, heavy);
     this.juiceBus.emit('kill', e.x, e.y, e.angle, 0, e.type, e.radius);
   }
@@ -26246,7 +26262,7 @@ export class GameEngine {
 
     // SC-1 — Salvage motes (world-space amber pickups, entity glow layer).
     if (this.skirmishMode && this.skirmishSalvageMotes.length > 0) {
-      r.drawSalvageMotes(this.skirmishSalvageMotes, this.gameTime);
+      r.drawSalvageMotes(this.skirmishSalvageMotes, this.gameTime, this.player);
     }
 
     // Player
