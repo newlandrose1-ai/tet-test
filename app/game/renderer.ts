@@ -119,6 +119,7 @@ import {
   REMAPPABLE_ACTIONS, DEFAULT_KEY_BINDINGS, keyDisplayLabel,
   KEY_FRAGMENT_ORDER, KEY_FRAGMENT_META, KeyFragmentId,
 } from './types';
+import type { FirePatch } from './fire-barrel';
 import { WorldTopology, ZoneDef } from './skirmish';
 import { QualityLevel, QUALITY_PRESETS, QUALITY_ORDER } from './quality-settings';
 import { PlayerExhaust, ObjectDestructionFX } from './juice-fx';
@@ -13501,6 +13502,35 @@ export class Renderer {
       c.lineWidth = 1.5;
       c.strokeRect(-w / 2 - 1, -h / 2 - 1, w + 2, h + 2);
       c.shadowBlur = 0;
+    } else if (cl.clutterType === 'FIRE_BARREL') {
+      // Red/orange hazard banding and a bright, slow pulse distinguish this
+      // NGX-only object from the standard explosive BARREL.
+      c.strokeStyle = p.accent;
+      c.lineWidth = Math.max(1, 1.5 * z);
+      c.beginPath();
+      c.moveTo(-w / 2, -h / 5); c.lineTo(w / 2, -h / 5);
+      c.moveTo(-w / 2, h / 5); c.lineTo(w / 2, h / 5);
+      c.stroke();
+      c.save();
+      c.beginPath();
+      c.rect(-w / 2, -h / 6, w, h / 3);
+      c.clip();
+      c.strokeStyle = 'rgba(255,210,75,0.95)';
+      c.lineWidth = Math.max(2, 2.5 * z);
+      for (let sxo = -w; sxo < w; sxo += Math.max(6, 7 * z)) {
+        c.beginPath();
+        c.moveTo(sxo, h / 6);
+        c.lineTo(sxo + h / 3, -h / 6);
+        c.stroke();
+      }
+      c.restore();
+      const warn = 0.58 + Math.sin(this.time * 4 + cl.id) * 0.28;
+      c.strokeStyle = `rgba(255,75,24,${warn})`;
+      c.shadowColor = '#FF3B16';
+      c.shadowBlur = (10 + warn * 8) * z;
+      c.lineWidth = Math.max(1.5, 2 * z);
+      c.strokeRect(-w / 2 - 2, -h / 2 - 2, w + 4, h + 4);
+      c.shadowBlur = 0;
     } else if (cl.clutterType === 'CRATE') {
       // Cross boards
       c.strokeStyle = p.accent;
@@ -13562,6 +13592,35 @@ export class Renderer {
     c.strokeStyle = rim.lightColor;
     c.lineWidth = rim.lightWidth * z;
     c.stroke();
+  }
+
+  /** NGX Fire Barrel lingering ground fire: low, pulsing, and zone-readable. */
+  drawFirePatch(patch: FirePatch, time: number) {
+    const c = this.ctx;
+    const [sx, sy] = this.worldToScreen(patch.x, patch.y);
+    const z = this.zoom;
+    const radius = patch.radius * z;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 5.2 + patch.x * 0.01);
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    c.globalAlpha = 0.38 + pulse * 0.12;
+    c.fillStyle = 'rgba(255,54,12,0.24)';
+    c.shadowColor = '#FF3D12';
+    c.shadowBlur = 12 * z;
+    c.beginPath();
+    c.ellipse(sx, sy, radius, radius * 0.72, 0, 0, Math.PI * 2);
+    c.fill();
+    c.shadowBlur = 0;
+    c.globalAlpha = 0.55 + pulse * 0.18;
+    c.strokeStyle = 'rgba(255,154,44,0.72)';
+    c.lineWidth = Math.max(1.5, 2 * z);
+    c.setLineDash([7 * z, 5 * z]);
+    c.lineDashOffset = -time * 18 * z;
+    c.beginPath();
+    c.ellipse(sx, sy, radius * 0.94, radius * 0.67, 0, 0, Math.PI * 2);
+    c.stroke();
+    c.setLineDash([]);
+    c.restore();
   }
 
   /** THE RITE (D24) — zero-text violet implosion. t: 0 → 1 over the Rite.

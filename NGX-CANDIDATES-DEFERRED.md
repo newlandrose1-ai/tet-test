@@ -1,6 +1,6 @@
 # Deferred NGX Candidates — Notes Only
 
-**Status:** Deferred. Do not implement or begin NGX content planning until the revised foundation gate is complete and Hamish has playtested the foundation. These notes capture candidate ideas only; they are not approved balance specifications.
+**Status:** The latest upstream baseline is `75c8742`. Fire Barrel is the only authorized first implementation slice, on an isolated branch and behind NGX-mode gating. All other candidates remain deferred until its quality gate is reviewed. These notes capture design intent, not final balance specifications.
 
 ## Environmental Hazards
 
@@ -43,7 +43,7 @@
 
 ### Flame-Tank Enemy
 - A tank carries a flame tank on its back.
-- On death, it explodes if either the final killing shot was dealt to the tank or the player dealt at least 50% of its total lifetime damage/health. Clarify damage attribution and the 50% denominator during later design.
+- On death, it explodes if the player dealt the final shot, or if the player dealt at least 50% of the damage received by death into the enemy's overall HP pool.
 - The explosion has a large radius and leaves a lingering fire patch for exactly four seconds.
 - Explosion damage, radius, and fire-patch damage/tuning remain open for later design and playtesting.
 
@@ -70,6 +70,19 @@
 - Dash cooldown is reduced by 30%.
 - Further implementation details and interactions remain open for later design and balance.
 
+## NGX Ordnance
+
+### Repeater
+- High-pierce, dual-fire heavy cannon barrage.
+- The described attack is a triple burst of three high-damage, high-precision projectiles.
+- Intended to shred fodder and heavily damage mid- and heavy-tier units; only bosses should survive a full triple-burst contact.
+- Fire cadence, pierce behavior, exact damage, and distribution between the two barrels remain open.
+
+### Oxide Wardrum / Toxic Coating
+- **Oxide Wardrum:** Applies radiation and acid damage/effects over a vast low-to-mid-range area. It can damage the player's health by 20%; whether this is self-damage or a health cost remains to be clarified.
+- **Toxic Coating:** A short-to-mid-range, flamethrower-like acid sweep that deals low-to-medium damage, slows targets, and leaves an acid pool at impact for 15 seconds.
+- Ranges, damage, slow strength/duration, effect duration, and the Oxide Wardrum health-cost semantics remain open except for the stated Toxic Coating pool duration.
+
 ## Premium Visual Accents
 
 - Subtle premium-gloss treatment using border glow and restrained screen-juice accents.
@@ -94,7 +107,7 @@
 
 ## Shared Constraints
 
-- All listed candidates are for New Game X matches only.
+- All listed hazards, enemies, Sigils, ordnance, and visual accents are for New Game Extra matches only. The default-game ordnance roster direction is recorded separately in `NGX-CONTENT-PLAN.md`.
 - Reuse existing explosion, projectile, status-effect, audio, and visual systems where suitable.
 - Exact damage, radii, projectile rates, durations, telegraph timings, and other balance values are intentionally not fixed here.
-- Do not implement any item until the revised foundation gate passes and Hamish has completed the foundation playtest.
+- Implement no other candidate until the Fire Barrel-only quality gate is reviewed and explicitly cleared.
