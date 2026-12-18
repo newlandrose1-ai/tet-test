@@ -30,11 +30,6 @@ jobs:
         with:
           enablement: true
 
-      - name: Set Pages custom domain
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api --method PUT "repos/${GITHUB_REPOSITORY}/pages" -f build_type=workflow -f cname=tethungry.thefineline.io
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
