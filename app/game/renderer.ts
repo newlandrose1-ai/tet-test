@@ -243,6 +243,9 @@ export class Renderer {
   // Player model sprite (uploaded predator-tank art). Drawn in place of the
   // procedural body once loaded; falls back to drawTank until ready.
   private playerSprite: HTMLImageElement | null = null;
+  // Matte-cleaned copy of the sprite (near-transparent fringe zeroed at load).
+  // Drawn instead of the raw image so no dark halo/box can ride the alpha edge.
+  private playerSpriteClean: HTMLCanvasElement | null = null;
   private playerSpriteLoaded = false;
   private playerSpriteW = 1;
   private playerSpriteH = 1;
@@ -436,7 +439,17 @@ export class Renderer {
       c.fill();
     }
 
-    c.drawImage(this.playerSprite, -pivotX, -pivotY, dw, dh);
+    // Clean-model guarantee: never let leaked canvas state paint a box/halo
+    // around the sprite. A leftover shadowBlur renders the (near-rectangular)
+    // hull silhouette as a dark square; a leftover filter/composite can do
+    // the same. Reset all of it — the PNG alpha edge is the only outer edge.
+    c.shadowBlur = 0;
+    c.shadowColor = 'rgba(0,0,0,0)';
+    c.shadowOffsetX = 0;
+    c.shadowOffsetY = 0;
+    c.filter = 'none';
+    c.globalCompositeOperation = 'source-over';
+    c.drawImage(this.playerSpriteClean ?? this.playerSprite, -pivotX, -pivotY, dw, dh);
 
     if (opts.live) this.drawPlayerModelLive(c, opts.live, angle, scale, pivotX, pivotY, dw, dh);
 
@@ -448,7 +461,7 @@ export class Renderer {
       const prevAlpha = c.globalAlpha;
       c.globalAlpha = prevAlpha * 0.85;
       c.filter = 'brightness(0) invert(1)';
-      c.drawImage(this.playerSprite, -pivotX, -pivotY, dw, dh);
+      c.drawImage(this.playerSpriteClean ?? this.playerSprite, -pivotX, -pivotY, dw, dh);
       c.filter = 'none';
       c.globalAlpha = prevAlpha;
     }
@@ -457,13 +470,14 @@ export class Renderer {
   }
 
   // ---- PLAYER MODEL: live layers --------------------------------------------
-  // Image-space geometry of the active /player-model-malice.png (973×1617,
-  // teeth at +y). The supplied replacement keeps the original portrait frame,
-  // so all gameplay sizing, pivoting, rotation and hit feedback remain intact.
-  private static readonly PM_TREADS = [{ x0: 92, x1: 294 }, { x0: 681, x1: 882 }]; // outer track runs (hull-free)
-  private static readonly PM_TREAD_Y0 = 255;
-  private static readonly PM_TREAD_H = 1235;
-  private static readonly PM_TREAD_PITCH = 43; // measured link pitch
+  // Image-space geometry of the active player-model-malice-clean.png
+  // (580×964, teeth at +y). NOTE: these must match the actual sprite size —
+  // the previous 973×1617 values put the right tread slice entirely outside
+  // the image and painted an offset hull chunk over the left tread.
+  private static readonly PM_TREADS = [{ x0: 8, x1: 60 }, { x0: 436, x1: 488 }]; // outer track runs (hull-free)
+  private static readonly PM_TREAD_Y0 = 200;
+  private static readonly PM_TREAD_H = 725;
+  private static readonly PM_TREAD_PITCH = 32; // measured link pitch
 
   /** Derive glow / silhouette / battle-damage layers from the sprite once on load. */
   private buildPlayerSpriteLayers(img: HTMLImageElement) {
@@ -476,6 +490,19 @@ export class Renderer {
     sctx.drawImage(img, 0, 0);
     const data = sctx.getImageData(0, 0, iw, ih);
     const px = data.data;
+
+    // Matte cleanup: zero near-transparent fringe pixels (the dark matte that
+    // shows as a halo/box when the sprite is rotated/scaled over the floor).
+    // Only swap in the cleaned copy if fringe was actually present, so a
+    // clean asset keeps drawing the original image untouched.
+    let fringe = 0;
+    for (let i = 3; i < px.length; i += 4) {
+      if (px[i] > 0 && px[i] <= 16) { px[i] = 0; fringe++; }
+    }
+    if (fringe > 0) {
+      sctx.putImageData(data, 0, 0);
+      this.playerSpriteClean = src;
+    }
 
     // Glow mask: only the cyan seams / teeth / eye.
     const mask = sctx.createImageData(iw, ih);
@@ -575,8 +602,13 @@ export class Renderer {
     c: CanvasRenderingContext2D, live: PlayerModelLive, angle: number,
     scale: number, pivotX: number, pivotY: number, dw: number, dh: number,
   ) {
-    const img = this.playerSprite;
+    const img = this.playerSpriteClean ?? this.playerSprite;
     if (!img) return;
+    // Same clean-model guarantee as drawPlayerSprite for the live layers.
+    c.shadowBlur = 0;
+    c.shadowColor = 'rgba(0,0,0,0)';
+    c.shadowOffsetX = 0;
+    c.shadowOffsetY = 0;
     const lx = (ix: number) => -pivotX + ix * scale;
     const ly = (iy: number) => -pivotY + iy * scale;
     const baseAlpha = c.globalAlpha;
