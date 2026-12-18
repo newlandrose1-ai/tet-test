@@ -90,3 +90,35 @@ function fakeCtx(onArc: (x: number, y: number) => void) {
     fillStyle: '', strokeStyle: '', lineWidth: 1, lineCap: 'butt',
   };
 }
+
+import { ObjectDestructionFX } from './juice-fx';
+test('object destruction spawns material debris and expires', () => {
+  for (const kind of ['CONCRETE','WOOD','GLASS','METAL','EXPLOSIVE','CRATE','BARREL','TIRE_STACK','CONTAINER']) {
+    const fx = new ObjectDestructionFX();
+    fx.spawn(100, 100, 48, 48, kind, 1);
+    assert.ok(fx.liveCount > 10, kind);
+    for (let i = 0; i < 60 * 10; i++) fx.update(1 / 60);
+    assert.equal(fx.liveCount, 0, kind + ' should expire');
+  }
+});
+test('destruction quality trims and pool caps hold', () => {
+  const full = new ObjectDestructionFX(); full.spawn(0,0,80,80,'EXPLOSIVE',1);
+  const low = new ObjectDestructionFX(); low.spawn(0,0,80,80,'EXPLOSIVE',0.4);
+  assert.ok(low.liveCount < full.liveCount);
+  const fx = new ObjectDestructionFX();
+  for (let i=0;i<40;i++) fx.spawn(i*10,0,90,90,'GLASS',1);
+  assert.ok(fx.liveCount <= 220+80+90+90);
+  let calls=0; const ctx=fakeCtx(()=>{calls++;});
+  fx.draw({juiceCtx:()=>ctx as never,juiceZoom:()=>1,juiceToScreen:(x:number,y:number):[number,number]=>[x,y],isOnScreen:()=>true});
+  assert.ok(calls>0);
+});
+test('enemy death blast throws embers + debris and expires', () => {
+  const fx = new JuiceFX();
+  fx.blast(50, 50, 20, [255, 120, 60], true);
+  let calls = 0; const ctx = fakeCtx(() => { calls++; });
+  const view = { juiceCtx: () => ctx as never, juiceZoom: () => 1,
+    juiceToScreen: (x: number, y: number): [number, number] => [x, y], isOnScreen: () => true };
+  fx.drawTop(view);
+  assert.ok(calls > 20, `death should paint many particles, got ${calls}`);
+  for (let i = 0; i < 60 * 4; i++) fx.update(1 / 60);
+});

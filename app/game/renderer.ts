@@ -121,7 +121,7 @@ import {
 } from './types';
 import { WorldTopology, ZoneDef } from './skirmish';
 import { QualityLevel, QUALITY_PRESETS, QUALITY_ORDER } from './quality-settings';
-import { PlayerExhaust } from './juice-fx';
+import { PlayerExhaust, ObjectDestructionFX } from './juice-fx';
 
 // Live state fed to the sprite player model each frame (treads, glow, damage).
 export interface PlayerModelLive {
@@ -255,6 +255,18 @@ export class Renderer {
   // Player exhaust plume (juice-fx PlayerExhaust) — fed + drawn in drawPlayer,
   // behind the hull. Quality particleMult trims emission on weaker machines.
   private playerExhaust = new PlayerExhaust();
+  // Object destruction FX — renderer watches alive→dead on walls/clutter it
+  // already draws, so breaking props needs no engine/gameplay change.
+  private destructionFx = new ObjectDestructionFX();
+  private _seenProps = new Map<string, { cx: number; cy: number; w: number; h: number; kind: string }>();
+  private trackProp(key: string, alive: boolean, cx: number, cy: number, w: number, h: number, kind: string) {
+    if (alive) { this._seenProps.set(key, { cx, cy, w, h, kind }); return; }
+    const prev = this._seenProps.get(key);
+    if (prev) {
+      this._seenProps.delete(key);
+      this.destructionFx.spawn(prev.cx, prev.cy, prev.w, prev.h, prev.kind, QUALITY_PRESETS[this.quality].particleMult);
+    }
+  }
   // Validated transparent enemy skins. Procedural class details remain the
   // fallback for types whose art has not passed the alpha/halo review yet.
   private enemySprites = new Map<EnemyType, HTMLImageElement>();
@@ -2377,6 +2389,9 @@ export class Renderer {
     const drawSy = sy + (entrance ? entrance.yOffset : 0);
     const drawScale = entrance ? entrance.scale : 1;
 
+    // Destruction debris (shards/dust/rubble) under the hull, over the floor.
+    this.destructionFx.update(this.frameDelta);
+    this.destructionFx.draw(this);
     // Exhaust plume out the twin rear vents — simulated + drawn first so it
     // trails behind the hull. frameDelta is the renderer's clamped dt.
     this.playerExhaust.update(this.frameDelta, {
@@ -2452,19 +2467,19 @@ export class Renderer {
       }
     }
 
-    // ===== MAGLOCK field — orange containment ring held around the tank =====
+    // ===== MAGLOCK field — yellow containment ring held around the tank =====
     if (player.maglockActive) {
       const fieldR = GADGET_TUNING.MAGLOCK_RADIUS;
       const pulse = 0.5 + 0.5 * Math.sin((player.maglockPulse ?? 0) * Math.PI * 2);
       const grad = c.createRadialGradient(sx, drawSy, fieldR * 0.2, sx, drawSy, fieldR);
-      grad.addColorStop(0, 'rgba(255,138,61,0)');
-      grad.addColorStop(0.75, `rgba(255,138,61,${0.05 + pulse * 0.04})`);
-      grad.addColorStop(1, `rgba(255,138,61,${0.14 + pulse * 0.08})`);
+      grad.addColorStop(0, 'rgba(242,213,0,0)');
+      grad.addColorStop(0.75, `rgba(242,213,0,${0.05 + pulse * 0.04})`);
+      grad.addColorStop(1, `rgba(242,213,0,${0.14 + pulse * 0.08})`);
       c.fillStyle = grad;
       c.beginPath();
       c.arc(sx, drawSy, fieldR, 0, Math.PI * 2);
       c.fill();
-      c.strokeStyle = `rgba(255,138,61,${0.4 + pulse * 0.25})`;
+      c.strokeStyle = `rgba(242,213,0,${0.4 + pulse * 0.25})`;
       c.lineWidth = 2;
       c.setLineDash([10, 8]);
       c.lineDashOffset = -this.time * 40;
@@ -2474,7 +2489,7 @@ export class Renderer {
       c.setLineDash([]);
       // inward-drawn field arrows
       const spokes = 10;
-      c.strokeStyle = `rgba(255,180,110,${0.35 + pulse * 0.2})`;
+      c.strokeStyle = `rgba(255,232,90,${0.35 + pulse * 0.2})`;
       c.lineWidth = 1.5;
       for (let i = 0; i < spokes; i++) {
         const a = (i / spokes) * Math.PI * 2 + this.time * 0.6;
@@ -2486,7 +2501,7 @@ export class Renderer {
         c.stroke();
       }
       // Gadget pass — counter-rotating inner containment band
-      c.strokeStyle = `rgba(255,200,140,${0.22 + pulse * 0.16})`;
+      c.strokeStyle = `rgba(255,240,150,${0.22 + pulse * 0.16})`;
       c.lineWidth = 1;
       c.setLineDash([5, 12]);
       c.lineDashOffset = this.time * 62;
@@ -2503,14 +2518,28 @@ export class Renderer {
         const a0 = (i / arcs) * Math.PI * 2 + this.time * 1.7;
         const span = 0.16 + seed * 0.2;
         const rr = fieldR * (0.96 + seed * 0.05);
-        c.strokeStyle = `rgba(255,230,190,${0.3 + seed * 0.45})`;
-        c.shadowColor = 'rgba(255,150,60,0.8)';
+        c.strokeStyle = `rgba(255,248,190,${0.3 + seed * 0.45})`;
+        c.shadowColor = 'rgba(242,213,0,0.8)';
         c.shadowBlur = 8;
         c.beginPath();
         c.arc(sx, drawSy, rr, a0, a0 + span);
         c.stroke();
         c.shadowBlur = 0;
       }
+      // Yellow magnetic particles streaming inward toward the hull.
+      c.fillStyle = 'rgba(242,213,0,0.9)';
+      c.shadowColor = 'rgba(242,213,0,0.9)'; c.shadowBlur = 6;
+      for (let i = 0; i < 26; i++) {
+        const ph = (this.time * 0.55 + i / 26) % 1;
+        const a = i * 2.39996 + this.time * 0.9;
+        const rr = fieldR * (1 - ph * 0.78);
+        c.globalAlpha = Math.sin(ph * Math.PI) * 0.85;
+        c.beginPath();
+        c.arc(sx + Math.cos(a) * rr, drawSy + Math.sin(a) * rr, 1.6 + ph * 1.6, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.globalAlpha = 1; c.shadowBlur = 0;
+
     }
 
     // ===== GRAPPLE — harpoon + physical chain (Gadget pass) =====
@@ -6354,15 +6383,36 @@ export class Renderer {
       // base transform is identity (world→screen is done in JS), so a direct matrix set +
       // reset avoids pushing/popping the full canvas state per shard.
       const cs = Math.cos(p.rotation), sn = Math.sin(p.rotation);
+      // ground shadow offset, then jagged shard with a lit top edge
+      c.globalAlpha = lifeRatio * p.alpha * 0.35;
+      c.fillStyle = 'rgb(0,0,0)';
+      c.beginPath(); c.arc(sx + pSize * 0.4, sy + pSize * 0.5, Math.max(1, pSize * 0.8), 0, Math.PI * 2); c.fill();
+      c.globalAlpha = lifeRatio * p.alpha;
       c.setTransform(cs, sn, -sn, cs, sx, sy);
       c.fillStyle = p.color;
-      c.fillRect(-pSize, -pSize * 0.4, pSize * 2, pSize * 0.8);
+      c.beginPath();
+      c.moveTo(-pSize, 0); c.lineTo(-pSize * 0.2, -pSize * 0.45); c.lineTo(pSize, -pSize * 0.15);
+      c.lineTo(pSize * 0.3, pSize * 0.45); c.lineTo(-pSize * 0.4, pSize * 0.35); c.closePath(); c.fill();
+      c.strokeStyle = 'rgba(255,255,255,0.4)'; c.lineWidth = 1;
+      c.beginPath(); c.moveTo(-pSize, 0); c.lineTo(-pSize * 0.2, -pSize * 0.45); c.lineTo(pSize, -pSize * 0.15); c.stroke();
       c.setTransform(1, 0, 0, 1, 0, 0);
     } else {
+      // Fast particles streak along velocity; slow ones get a soft halo + hot core.
+      const spd = Math.hypot(p.vx, p.vy);
+      if (spd > 180) {
+        c.strokeStyle = p.color; c.lineCap = 'round';
+        c.lineWidth = Math.max(1, pSize * 0.9);
+        c.beginPath(); c.moveTo(sx - p.vx * 0.025, sy - p.vy * 0.025); c.lineTo(sx, sy); c.stroke();
+        c.lineCap = 'butt';
+      }
+      c.globalAlpha = lifeRatio * p.alpha * 0.3;
       c.fillStyle = p.color;
-      c.beginPath();
-      c.arc(sx, sy, pSize, 0, Math.PI * 2);
-      c.fill();
+      c.beginPath(); c.arc(sx, sy, pSize * 1.9, 0, Math.PI * 2); c.fill();
+      c.globalAlpha = lifeRatio * p.alpha;
+      c.beginPath(); c.arc(sx, sy, pSize, 0, Math.PI * 2); c.fill();
+      c.globalAlpha = lifeRatio * p.alpha * 0.8;
+      c.fillStyle = 'rgba(255,252,240,0.9)';
+      c.beginPath(); c.arc(sx - pSize * 0.25, sy - pSize * 0.25, Math.max(0.6, pSize * 0.4), 0, Math.PI * 2); c.fill();
     }
     c.globalAlpha = 1;
   }
@@ -12940,6 +12990,7 @@ export class Renderer {
   // ========================
 
   drawWall(wall: DestructibleWall) {
+    this.trackProp(`w${wall.id}`, wall.alive, wall.x + wall.width / 2, wall.y + wall.height / 2, wall.width, wall.height, wall.material);
     if (!wall.alive) return;
     const c = this.ctx;
     const vis = WALL_VISUALS[wall.material] || WALL_VISUALS.CONCRETE;
@@ -13120,6 +13171,7 @@ export class Renderer {
   }
 
   drawClutter(cl: ClutterProp) {
+    this.trackProp(`c${cl.id}`, cl.alive, cl.x + cl.width / 2, cl.y + cl.height / 2, cl.width, cl.height, cl.clutterType);
     if (!cl.alive) return;
     const c = this.ctx;
     const [sx, sy] = this.worldToScreen(cl.x + cl.width / 2, cl.y + cl.height / 2);

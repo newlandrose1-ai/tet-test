@@ -148,6 +148,13 @@ export const JUICE = {
 
   /** Web Flow guard — hard caps for every pooled juice system. */
   pools: { casings: 120, debris: 140, blasts: 24, smokes: 72, cracks: 16, puffs: 24, flashes: 24, sparks: 80 },
+
+  /** Object destruction — material shards/dust/embers + lingering rubble. */
+  destruction: {
+    shardPool: 220, dustPool: 80, emberPool: 90, rubblePool: 90,
+    shardLife: 1.1, dustLife: 1.3, dustSpeed: 55, dustRise: 22, dustAlpha: 0.38,
+    rubbleCount: 6, rubbleLife: 7,
+  },
 };
 
 // ============================================================
