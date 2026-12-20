@@ -75,9 +75,11 @@ function defaultProfile(): PlayerProfile {
     equippedShotgunAmmo: 'BUCK',
     // Cannon attachments — none unlocked yet.
     unlockedAttachments: [],
-    // Combat assist — auto-cannon proximity fire is opt-in, off by default so
-    // the desktop skill experience is unchanged unless the player enables it.
-    assistAutoFire: false,
+    // Combat assist — never chosen yet (null), so the device default applies:
+    // ON for touch-first mobile/tablet, OFF for desktop. Flipping the
+    // Settings toggle stores an explicit boolean that always wins.
+    assistAutoFire: null,
+    assistAutoFireChosen: false,
     // Persistent skill progression (Phase 4) — earned by playing, spent on the
     // SKILLS screen for account-wide combat upgrades. Fresh profiles start empty.
     skillPoints: 0,
@@ -385,7 +387,15 @@ export function loadProfile(): PlayerProfile {
       equippedShotgunAmmo: (['BUCK', 'SLUG', 'INCENDIARY'].includes(parsed.equippedShotgunAmmo)
         ? parsed.equippedShotgunAmmo : def.equippedShotgunAmmo),
       unlockedAttachments: Array.isArray(parsed.unlockedAttachments) ? parsed.unlockedAttachments : def.unlockedAttachments,
-      assistAutoFire: parsed.assistAutoFire ?? def.assistAutoFire,
+      // Legacy saves stored a plain boolean (default false) while mobile
+      // auto-fire overrode the toggle, so a legacy value cannot tell an
+      // explicit choice from the old default. Only honour the stored value
+      // when the player chose it under the tri-state scheme; otherwise reset
+      // to null = device default (mobile/tablet touch ON, desktop OFF).
+      assistAutoFireChosen: parsed.assistAutoFireChosen === true,
+      assistAutoFire: parsed.assistAutoFireChosen === true && typeof parsed.assistAutoFire === 'boolean'
+        ? parsed.assistAutoFire
+        : def.assistAutoFire,
       skillPoints: parsed.skillPoints ?? def.skillPoints,
       skillPointsEarnedTotal: parsed.skillPointsEarnedTotal ?? parsed.skillPoints ?? def.skillPointsEarnedTotal,
       skills: (parsed.skills && typeof parsed.skills === 'object') ? { ...parsed.skills } : { ...def.skills },

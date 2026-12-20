@@ -1631,10 +1631,19 @@ export interface PlayerProfile {
   equippedShotgunAmmo: ShotgunAmmoId;
   /** Cannon attachments permanently unlocked with warbonds. */
   unlockedAttachments: string[];
-  /** COMBAT ASSIST — auto-cannon proximity fire. When true the main cannon
-   *  auto-aims at and fires on the nearest enemy in range while the player is
-   *  not manually aiming. Opt-in (default off); great for touch play. */
-  assistAutoFire: boolean;
+  /** COMBAT ASSIST — auto-cannon proximity fire. When effective, the main
+   *  cannon auto-aims at and fires on the nearest enemy in range while the
+   *  player is not manually aiming. Tri-state: true/false = the player
+   *  explicitly chose in Settings and that choice always wins; null = never
+   *  chosen, so the device default applies (ON for touch-first mobile/
+   *  tablet, OFF for desktop). Resolve via resolveAutoAssist(). */
+  assistAutoFire: boolean | null;
+  /** True once the player has flipped the AUTO-CANNON ASSIST toggle.
+   *  Distinguishes an explicit choice from legacy saves, where
+   *  assistAutoFire was a plain boolean defaulting false everywhere while
+   *  mobile auto-fire silently overrode the toggle. Legacy values without
+   *  this marker are ignored on load and reset to the device default. */
+  assistAutoFireChosen: boolean;
   /** SKILL POINTS — persistent progression currency earned by playing (Phase 4).
    *  Spendable balance on the SKILLS screen. */
   skillPoints: number;

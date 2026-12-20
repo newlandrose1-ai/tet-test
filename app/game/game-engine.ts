@@ -68,6 +68,7 @@ import { installSandboxHarness, SandboxHarness, RigTag } from './sandbox-harness
 import { WorldTopology, ZoneDef, CouncilInstance, generateCouncils } from './skirmish';
 import { QualityLevel, QUALITY_PRESETS, QUALITY_ORDER, loadQuality, saveQuality } from './quality-settings';
 import { ArenaTemplate, ARENA_TEMPLATES, pickArenaTemplate, getArenaTemplate, MissionProp, EncounterScript, IntelTone, BeatEffect } from './arena-templates';
+import { resolveAutoAssist, toggleAutoAssist } from './auto-assist';
 
 // Slice 2 — how long a mission intel callout lingers on screen (seconds).
 const GC_INTEL_LIFE = 4.5;
@@ -3250,7 +3251,7 @@ export class GameEngine {
       } else if (this.menuHoverIndex >= 31 && this.menuHoverIndex <= 33) {
         this.setQuality(QUALITY_ORDER[this.menuHoverIndex - 31]);
       } else if (this.menuHoverIndex === 34) {
-        this.playerProfile = { ...this.playerProfile, assistAutoFire: !this.playerProfile.assistAutoFire };
+        this.playerProfile = { ...this.playerProfile, assistAutoFire: toggleAutoAssist(this.playerProfile.assistAutoFire, this.deviceInfo.deviceClass, this.deviceInfo.coarsePointer), assistAutoFireChosen: true };
         saveProfile(this.playerProfile);
         this.audio.playUiToggle();
       } else if (this.menuHoverIndex >= 40 && this.menuHoverIndex <= 49) {
@@ -9202,11 +9203,12 @@ export class GameEngine {
   }
 
   /**
-   * Phase 2 — Auto-cannon proximity assist. Opt-in via playerProfile.assistAutoFire.
+   * Auto-cannon proximity assist. The Settings toggle is the master switch:
+   * explicit ON/OFF always wins on every device; never chosen defaults ON only
+   * on touch mobile/tablet and OFF on desktop (see auto-assist.ts).
    * When enabled and the player is NOT manually aiming/firing, the turret slews toward
    * the nearest living enemy within ASSIST_AUTOFIRE_RANGE and requests a primary shot.
-   * Manual aim/fire always wins — assist only fills the gaps. Default OFF, so the desktop
-   * path is byte-identical unless the player turns it on.
+   * Manual aim/fire always wins — assist only fills the gaps.
    */
   /** Sarge/Mastodon Q timers, cooldowns, and Sarge's paired incendiary turret cadence. */
   private updateSargeMastodon(dt: number) {
@@ -9408,8 +9410,9 @@ export class GameEngine {
   private updateAutoAssist(dt: number) {
     this._assistFirePrimary = false;
     this.assistTarget = null;
-    const mobileAutoFire = this.input.usingTouch && this.deviceInfo.deviceClass !== 'desktop';
-    if (!this.playerProfile.assistAutoFire && !mobileAutoFire) return;
+    // Toggle is the master switch: explicit OFF is truly off on every device.
+    // Never chosen (null): default ON only on touch mobile/tablet, OFF on desktop.
+    if (!resolveAutoAssist(this.playerProfile.assistAutoFire, this.deviceInfo.deviceClass, this.deviceInfo.coarsePointer)) return;
     const p = this.player;
     if (!p.alive || p.isDashing || p.isStaggered) return;
     // All rigs with a primary weapon participate in the shared mobile aim assist.
@@ -9418,7 +9421,7 @@ export class GameEngine {
 
     // Respect manual control: if the player is actively firing or aiming, don't interfere.
     const inp = this.input.state;
-    const manualAim = this.input.usingTouch ? this.input.aimStick.active : inp.mouseDown;
+    const manualAim = inp.mouseDown || this.input.aimStick.active;
     if (manualAim || inp.rightMouseDown) return;
 
     // Find nearest living enemy within range.
@@ -25743,7 +25746,7 @@ export class GameEngine {
     }
 
     if (this.gameState === GameState.SETTINGS) {
-      r.drawSettings(this.menuHoverIndex, this.isFullscreen, this.selectedDifficulty, this.quality, this.playerProfile.assistAutoFire, this.playerProfile.keyBindings, this._settingsListeningAction);
+      r.drawSettings(this.menuHoverIndex, this.isFullscreen, this.selectedDifficulty, this.quality, resolveAutoAssist(this.playerProfile.assistAutoFire, this.deviceInfo.deviceClass, this.deviceInfo.coarsePointer), this.playerProfile.keyBindings, this._settingsListeningAction);
       return;
     }
 
