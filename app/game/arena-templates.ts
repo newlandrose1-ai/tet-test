@@ -391,34 +391,40 @@ const MAW: ArenaTemplate = {
 };
 
 // ---------------------------------------------------------------------------
-// 7. THE SPIRE — a pinwheel of spokes radiating from an open core. Orbit the
-//    center; strike through the gaps. Rewards circle-strafe dash-through kills.
+// 7. THE SPIRE — a broken orbit of unequal, offset barriers around an open
+//    core. Deliberately asymmetric: no four cardinal spokes and no hooks all
+//    curling the same way, so the layout can never read as a pinwheel symbol.
+//    Orbit the offset cover; strike through the uneven gaps.
 // ---------------------------------------------------------------------------
 const SPIRE: ArenaTemplate = {
   id: 'SPIRE',
   name: 'THE SPIRE',
-  doctrine: 'Orbit the core; strike through the spokes — momentum is armor.',
+  doctrine: 'Orbit the broken ring; strike through the gaps — momentum is armor.',
   walls: [
-    // Four spokes radiating out (core stays clear for spawn)
-    { dx: -12, dy: -300, w: 24, h: 200, material: M.CONCRETE },
-    { dx: 100, dy: -12, w: 200, h: 24, material: M.METAL },
-    { dx: -12, dy: 100, w: 24, h: 200, material: M.CONCRETE },
-    { dx: -300, dy: -12, w: 200, h: 24, material: M.METAL },
-    // Pinwheel hooks (chicane tips that curl the orbit lanes)
-    { dx: -12, dy: -300, w: 100, h: 22, material: M.WOOD },
-    { dx: 278, dy: -12, w: 22, h: 100, material: M.WOOD },
-    { dx: -88, dy: 278, w: 100, h: 22, material: M.WOOD },
-    { dx: -300, dy: -88, w: 22, h: 100, material: M.WOOD },
-    // Outer corner explosive charges
+    // Broken orbit — three unequal barrier groups, all offset from centre.
+    // NW corner bastion (the only true corner L in the layout).
+    { dx: -330, dy: -300, w: 190, h: 24, material: M.CONCRETE },
+    { dx: -330, dy: -300, w: 24, h: 130, material: M.WOOD },
+    // NE offset pillar with a westward chicane shelf.
+    { dx: 210, dy: -330, w: 24, h: 170, material: M.METAL },
+    { dx: 110, dy: -190, w: 124, h: 22, material: M.WOOD },
+    // East shelf dropping south at its far end (hook turns against the orbit).
+    { dx: 180, dy: 90, w: 230, h: 24, material: M.METAL },
+    { dx: 386, dy: 90, w: 24, h: 120, material: M.CONCRETE },
+    // SW long wall rising north at its west end.
+    { dx: -430, dy: 250, w: 260, h: 24, material: M.CONCRETE },
+    { dx: -430, dy: 130, w: 24, h: 144, material: M.WOOD },
+    // Offset core pillars — spawn stays clear, sightlines stay broken.
+    { dx: -150, dy: -90, w: 34, h: 34, material: M.METAL },
+    { dx: 90, dy: 170, w: 34, h: 34, material: M.METAL },
+    { dx: -80, dy: 300, w: 150, h: 20, material: M.WOOD },
+    // Uneven glass LOS breaks.
+    { dx: 330, dy: -250, w: 18, h: 110, material: M.GLASS },
+    { dx: -520, dy: 20, w: 18, h: 100, material: M.GLASS },
+    // Three explosive charges, deliberately not one per corner.
     { dx: -470, dy: -330, w: 28, h: 28, material: M.EXPLOSIVE, explosive: true },
-    { dx: 442, dy: -330, w: 28, h: 28, material: M.EXPLOSIVE, explosive: true },
-    { dx: -470, dy: 302, w: 28, h: 28, material: M.EXPLOSIVE, explosive: true },
     { dx: 442, dy: 302, w: 28, h: 28, material: M.EXPLOSIVE, explosive: true },
-    // Outer glass shields on the cardinal edges
-    { dx: -430, dy: -40, w: 18, h: 100, material: M.GLASS },
-    { dx: 412, dy: -40, w: 18, h: 100, material: M.GLASS },
-    { dx: -40, dy: -350, w: 100, h: 18, material: M.GLASS },
-    { dx: -40, dy: 332, w: 100, h: 18, material: M.GLASS },
+    { dx: 470, dy: -80, w: 28, h: 28, material: M.EXPLOSIVE, explosive: true },
   ],
   duelAnchors: [
     { dx: 250, dy: 250, r: 110, kind: 'OPEN' },    // SE orbit apron
