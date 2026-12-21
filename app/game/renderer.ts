@@ -272,8 +272,8 @@ export class Renderer {
   }
   // Validated transparent enemy skins. Procedural class details remain the
   // fallback for types whose art has not passed the alpha/halo review yet.
-  private enemySprites = new Map<EnemyType, HTMLImageElement>();
-  private enemySpriteLoaded = new Set<EnemyType>();
+  private enemySprites = new Map<string, HTMLImageElement>();
+  private enemySpriteLoaded = new Set<string>();
   private _treadPhaseL = 0;
   private _treadPhaseR = 0;
   private _treadLastT = -1;
@@ -309,18 +309,24 @@ export class Renderer {
       psprite.src = 'player-model-malice-clean.png';
       this.playerSprite = psprite;
 
-      const enemySpritePaths: Partial<Record<EnemyType, string>> = {
+      const enemySpritePaths: Record<string, string> = {
         [EnemyType.FODDER]: 'enemies/fodder.png',
         [EnemyType.STINGER]: 'enemies/stinger.png',
         [EnemyType.ARTILLERY]: 'enemies/artillery.png',
         [EnemyType.WRAITH]: 'enemies/wraith.png',
+        [EnemyType.INFILTRATOR]: 'enemies/infiltrator.png',
+        [EnemyType.VANGUARD]: 'enemies/vanguard.png',
+        [EnemyType.STALKER]: 'enemies/stalker.png',
+        [EnemyType.WEAVER]: 'enemies/weaver.png',
+        [EnemyType.JENNIFER]: 'enemies/jennifer.png',
+        [EnemyType.BRUTE]: 'enemies/brute-approved.png',
+        [`${EnemyType.BRUTE}:BEAST`]: 'enemies/gnasher.png',
       };
       for (const [typeKey, path] of Object.entries(enemySpritePaths)) {
-        const type = typeKey as EnemyType;
         const sprite = new Image();
-        sprite.onload = () => this.enemySpriteLoaded.add(type);
+        sprite.onload = () => this.enemySpriteLoaded.add(typeKey);
         sprite.src = path!;
-        this.enemySprites.set(type, sprite);
+        this.enemySprites.set(typeKey, sprite);
       }
     }
   }
@@ -4942,8 +4948,14 @@ export class Renderer {
    * still loading (or if a future asset fails to load).
    */
   private drawEnemySprite(sx: number, sy: number, enemy: Enemy): boolean {
-    const sprite = this.enemySprites.get(enemy.type);
-    if (!sprite || !this.enemySpriteLoaded.has(enemy.type)) return false;
+    // Gnasher is a beast-promoted Brute, not a separate EnemyType. Ordinary
+    // Brutes stay procedural until their halo-free asset is approved.
+    if (enemy.type === EnemyType.BRUTE && !enemy.beast) return false;
+    const spriteType = enemy.type === EnemyType.BRUTE && enemy.beast
+      ? `${EnemyType.BRUTE}:BEAST`
+      : enemy.type;
+    const sprite = this.enemySprites.get(spriteType);
+    if (!sprite || !this.enemySpriteLoaded.has(spriteType)) return false;
 
     const iw = sprite.naturalWidth || sprite.width;
     const ih = sprite.naturalHeight || sprite.height;
