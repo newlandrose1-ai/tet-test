@@ -321,6 +321,9 @@ export class Renderer {
         [EnemyType.JENNIFER]: 'enemies/jennifer.png',
         [EnemyType.BRUTE]: 'enemies/brute-approved.png',
         [`${EnemyType.BRUTE}:BEAST`]: 'enemies/gnasher.png',
+        [EnemyType.BASTION]: 'enemies/bastion.png',
+        [EnemyType.UMBRA]: 'enemies/umbra.png',
+        [EnemyType.UMBRA_HEAD]: 'enemies/umbra-head.png',
       };
       for (const [typeKey, path] of Object.entries(enemySpritePaths)) {
         const sprite = new Image();
@@ -8358,6 +8361,13 @@ export class Renderer {
       c.restore();
     }
 
+    // The transparent skin replaces only the base fortress body. Arrival,
+    // pressure-field, ram, roar, and boss-HUD effects remain external.
+    c.restore();
+    if (this.drawEnemySprite(sx, sy, e)) return;
+    c.save();
+    c.translate(sx, sy);
+
     // Rotate whole fortress slowly
     c.rotate(b.bodyAngle || 0);
 
@@ -8696,6 +8706,9 @@ export class Renderer {
     if (u.phase === 'BULLET_HELL' || u.phase === 'CHOMP_READY' || u.phase === 'DEFEATED') {
       this.drawUmbraAlien(e); return;
     }
+    // DASH_DUEL and HEAD_DETACHED use the reviewed mask sprite for the base
+    // chassis; the tell pass above and the later phase renderers stay intact.
+    if (this.drawEnemySprite(...this.worldToScreen(e.x, e.y), e)) return;
 
     const [sx, sy] = this.worldToScreen(e.x, e.y);
     const R = e.radius;
@@ -9111,6 +9124,8 @@ export class Renderer {
     const [sx, sy] = this.worldToScreen(e.x, e.y);
     const R = e.radius;
     const t = this.time;
+
+    if (this.drawEnemySprite(sx, sy, e)) return;
 
     const base = '#1a1c1f';
     const edge = '#dfe8ef';
