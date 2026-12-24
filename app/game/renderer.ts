@@ -2496,14 +2496,27 @@ export class Renderer {
       c.restore();
 
       if (player.mastodonStampedeActive) {
+        // Twin pointed gold tusks at the tank front while stampeding.
         const dashPulse = 0.5 + 0.5 * Math.sin(this.time * 18);
+        const r = player.radius;
         c.save();
         c.translate(sx, drawSy);
         c.rotate(player.angle);
-        c.strokeStyle = `rgba(255,236,188,${0.7 + dashPulse * 0.25})`;
         c.shadowColor = 'rgba(255,153,40,0.95)'; c.shadowBlur = 18;
-        c.lineWidth = Math.max(2, player.radius * 0.11);
-        c.beginPath(); c.moveTo(player.radius * 0.35, -player.radius * 0.78); c.lineTo(player.radius * 1.8, 0); c.lineTo(player.radius * 0.35, player.radius * 0.78); c.stroke();
+        for (const side of [-1, 1]) {
+          const grad = c.createLinearGradient(r * 0.4, 0, r * 2.1, 0);
+          grad.addColorStop(0, `rgba(255,196,0,${0.55 + dashPulse * 0.3})`);
+          grad.addColorStop(0.7, `rgba(255,224,130,${0.8 + dashPulse * 0.2})`);
+          grad.addColorStop(1, 'rgba(255,248,220,0.95)');
+          c.fillStyle = grad;
+          c.beginPath();
+          // Curved tusk: base at front flank, sweeping forward to a point.
+          c.moveTo(r * 0.45, side * r * 0.92);
+          c.quadraticCurveTo(r * 1.35, side * r * 0.95, r * 2.15, side * r * 0.34);
+          c.quadraticCurveTo(r * 1.3, side * r * 0.52, r * 0.62, side * r * 0.42);
+          c.closePath();
+          c.fill();
+        }
         c.restore();
       }
     }
@@ -15495,7 +15508,7 @@ export class Renderer {
 
   /** Roster order — MUST match GameEngine.rigOrder (hidden rigs only once unlocked). */
   private rigRosterOrder(profile?: PlayerProfile | null): RigId[] {
-    const all: RigId[] = [...RIG_ORDER, 'DEATHBLOSSOM', 'THORN', 'HYDRA', 'MONSOON', 'WULF', 'FROST', 'BASELINE', 'SCRAPHEAP', 'REVENANT', 'BLACK', 'BRUISER', 'TYPHON'];
+    const all: RigId[] = [...RIG_ORDER, 'DEATHBLOSSOM', 'THORN', 'HYDRA', 'MONSOON', 'WULF', 'FROST', 'BASELINE', 'SCRAPHEAP', 'REVENANT', 'BLACK', 'BRUISER', 'TYPHON', 'MASTODON'];
     return all.filter((id) => isRigListed(profile, id));
   }
 
@@ -18581,7 +18594,7 @@ export class Renderer {
     const order: RigId[] = this.rigRosterOrder(profile);
     const cards = computeRigCards(content, order.length, portrait);
     const detail = computeRigDetail(content, portrait);
-    const GLYPH: Record<string, string> = { BLUE: '⬢', YELLOW: '⧫', RED: '⊕', PACKHUNTER: '⬡', REVENANT: '✦', BLACK: '☠', BEHEMOTH: '⚙', DEATHBLOSSOM: '❃', THORN: '✽', HYDRA: '◈', MONSOON: '≋', TYPHON: '◉', WULF: '⌖', FROST: '❄', BASELINE: '◆', SCRAPHEAP: '⚒', BRUISER: '⛭' };
+    const GLYPH: Record<string, string> = { BLUE: '⬢', YELLOW: '⧫', RED: '⊕', PACKHUNTER: '⬡', REVENANT: '✦', BLACK: '☠', BEHEMOTH: '⚙', DEATHBLOSSOM: '❃', THORN: '✽', HYDRA: '◈', MONSOON: '≋', TYPHON: '◉', WULF: '⌖', FROST: '❄', BASELINE: '◆', SCRAPHEAP: '⚒', BRUISER: '⛭', MASTODON: '♜' };
     const hov = forge.hoverIndex - 600;
     const focusId: RigId = hov >= 0 && hov < order.length ? order[hov] : ((profile.equippedRig as RigId | null) ?? order[0]);
 

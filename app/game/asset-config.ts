@@ -5914,19 +5914,21 @@ export const RIG_IDENTITIES: Record<RigId, RigIdentity> = {
     name: 'MASTODON',
     role: 'TWIN CANNON / POINT-BLANK / STAMPEDE',
     classTag: 'BRAWLER',
-    specialty: 'Steady ranged pressure, brutal point-blank blasts, and rhythmic charges',
+    specialty: 'Twin repeating cannons, a massive slow point-blank cone blast, rhythmic charges',
     stats: { hull: 4, speed: 2, firepower: 4, utility: 4 },
-    blurb: 'Earth-brown armour, weathered grey plates, and tusks. Alternating twin cannons maintain steady pressure; the wide-cone shotgun punishes at point blank and falls off sharply. War Drums accelerates the cannon rhythm, extends shotgun reach, and turns the dash into a slower, longer, high-damage Stampede.',
-    accent: '#B39A72',
+    blurb: 'Supporter rig. Earth-brown armour, weathered grey plates, gold-trimmed tusks. Alternating twin cannons maintain steady pressure; the massive wide-cone shotgun deletes packs at point blank on a long cooldown and falls off sharply. War Drums accelerates the cannon rhythm, extends shotgun reach, and turns the dash into a slower, longer, high-damage Stampede.',
+    accent: '#FFC400',
     mods: {
       ...NEUTRAL_RIG_MODS,
-      hpMult: 1.12,
-      speedMult: 0.9,
+      hpMult: 1.22,
+      speedMult: 0.94,
       mastodon: {
-        primaryFireRateHz: 2.7, primaryDamage: 66, primaryRange: 980, primarySpeed: 1480,
-        secondaryCooldownSec: 4.2, secondaryDamage: 360, secondaryPellets: 18, secondaryRange: 760, secondarySpreadDeg: 68, secondaryFalloffMin: 0.25,
-        warDrumsDurationSec: 7, warDrumsCooldownSec: 38, warDrumsPrimaryFireRateHz: 5.1, warDrumsMaxPrimaryFireRateHz: 10.5, warDrumsShotgunRangeMult: 1.6,
-        stampedeSpeedMult: 0.78, stampedeDistanceMult: 1.45, stampedeDamage: 220,
+        primaryFireRateHz: 2.4, primaryDamage: 62, primaryRange: 980, primarySpeed: 1480,
+        secondaryCooldownSec: 6.5, secondaryDamage: 900, secondaryPellets: 28, secondaryRange: 620, secondarySpreadDeg: 84, secondaryFalloffMin: 0.15,
+        warDrumsDurationSec: 8, warDrumsCooldownSec: 34, warDrumsPrimaryFireRateHz: 5.1, warDrumsMaxPrimaryFireRateHz: 10.5, warDrumsShotgunRangeMult: 1.6,
+        // Steady dash: slower than standard (0.78x speed) but much longer
+        // (2.05x duration = ~1.6x distance) — time and aim it, massive ram.
+        stampedeSpeedMult: 0.78, stampedeDistanceMult: 2.05, stampedeDamage: 340,
       },
     },
   },
@@ -5939,7 +5941,7 @@ export const RIG_ORDER: RigId[] = ['BLUE', 'YELLOW', 'RED', 'PACKHUNTER', 'BEHEM
 /** Temporarily disabled rigs (14 Dec 2026): kits stay in the code, but these rigs are
  *  not listed, cannot be equipped, and stay locked even for bundle owners and the
  *  playtest override. Remove an id here (and restore it to RIG_ORDER) to re-enable it. */
-export const DISABLED_RIG_IDS: RigId[] = ['SARGE', 'MASTODON'];
+export const DISABLED_RIG_IDS: RigId[] = ['SARGE']; // MASTODON re-enabled 25 Dec 2026 as Ko-fi supporter-code rig
 
 // ===== RIG UNLOCKS — SINGLE SOURCE OF TRUTH (Stage 1 rewrite) =====
 // Base rigs are owned on first play. Every other rig unlocks the moment its profile stat
@@ -5950,7 +5952,7 @@ export const DISABLED_RIG_IDS: RigId[] = ['SARGE', 'MASTODON'];
 export type RigStatKey =
   | 'totalKills' | 'primaryKills' | 'secondaryKills' | 'dashKills' | 'combatDeaths'
   | 'pitBestScore' | 'pitBossDefeated' | 'skirmishBestTier' | 'blackHoleDeaths'
-  | 'maxTeethWin' | 'molochDefeated' | 'basilCode';
+  | 'maxTeethWin' | 'molochDefeated' | 'basilCode' | 'supporterCode';
 export interface RigUnlockRule {
   stat: RigStatKey;
   target: number;
@@ -5960,8 +5962,8 @@ export interface RigUnlockRule {
   hiddenRig?: boolean;
 }
 export const BASE_RIGS: RigId[] = ['BLUE', 'YELLOW', 'RED', 'SCRAPHEAP'];
-/** These two identities are jointly gated by the single Google Play bundle. */
-export const PAID_BUNDLE_RIG_IDS: RigId[] = ['SARGE', 'MASTODON'];
+/** SARGE remains gated by the Google Play bundle; MASTODON moved to the Ko-fi supporter code (RIG_UNLOCKS). */
+export const PAID_BUNDLE_RIG_IDS: RigId[] = ['SARGE'];
 export const RIG_UNLOCKS: Partial<Record<RigId, RigUnlockRule>> = {
   PACKHUNTER:   { stat: 'totalKills',       target: 2000,   label: 'KILL 2000 ENEMIES', progress: true },
   BEHEMOTH:     { stat: 'secondaryKills',   target: 500,    label: '500 SECONDARY-WEAPON KILLS', progress: true },
@@ -5976,8 +5978,9 @@ export const RIG_UNLOCKS: Partial<Record<RigId, RigUnlockRule>> = {
   BASELINE:     { stat: 'pitBossDefeated',  target: 1,      label: 'DEFEAT THE PIT BOSS' },
   REVENANT:     { stat: 'skirmishBestTier', target: 15,     label: 'REACH SKIRMISH WORLD TIER 15', hiddenRig: true },
   TYPHON:       { stat: 'blackHoleDeaths',  target: 1,      label: 'DIE TO A BLACK HOLE', hiddenRig: true },
-  BLACK:        { stat: 'basilCode',        target: 1,      label: 'HIDDEN TOOLBAR CODE', hiddenRig: true },
+  BLACK:        { stat: 'basilCode',        target: 1,      label: 'HIDDEN TOOLBAR CODE', hiddenRig: true }, // SIR ROBOTKILLER: completely secret, not listed at all until code unlocks it (25 Dec 2026)
   BRUISER:      { stat: 'basilCode',        target: 1,      label: 'HIDDEN TOOLBAR CODE', hiddenRig: true },
+  MASTODON:     { stat: 'supporterCode',    target: 1,      label: 'SUPPORT ON KO-FI — FREE RIG' },
 };
 
 // ===== TEETH — MISSION DIFFICULTY (Stage 2; replaces the old threat labels). All values PROPOSED. =====

@@ -11,10 +11,10 @@ export const SUPPORT_CREATOR_URL = 'https://ko-fi.com/baselinevelocity';
  *  index 90 is reserved for this plate on the Command Deck (no sidebar action). */
 export const SUPPORT_MENU_PLATE = {
   index: 90,
-  label: 'SUPPORT THE CREATOR',
-  sub: 'Enjoying the carnage? Help fuel the next bite.',
+  label: 'SUPPORT — GET A FREE RIG',
+  sub: 'Support on Ko-fi, unlock the MASTODON rig free.',
   icon: '♥',
-  weight: 0.75,
+  weight: 0.95,
 } as const;
 
 /** Bite-red accent already used by the health crest's lost segments. */

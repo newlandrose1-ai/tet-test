@@ -312,6 +312,10 @@ export class GameEngine {
   private _pitMouthKill = false;
   /** Main menu only — drives the Baseline Velocity banner overlay. */
   get isMainMenu(): boolean { return this.gameState === GameState.MENU; }
+  /** Hidden code box: main menu + rig selection (secret rig code is typed there). */
+  get isHiddenCodeAvailable(): boolean {
+    return this.gameState === GameState.MENU || this.gameState === GameState.RIG_SELECT;
+  }
   private onslaught = new OnslaughtSystem();
   /** PIT SLICE 5 — boss arena (active after the Mouth dies). */
   private pitBoss = new PitBossSystem();
@@ -1764,7 +1768,7 @@ export class GameEngine {
   /** RIG order for the selector. Locked rigs stay listed (with requirement text) except
    *  RIG_UNLOCKS hiddenRig entries, which only appear once unlocked. */
   private rigOrder(): RigId[] {
-    const order: RigId[] = [...RIG_ORDER, 'DEATHBLOSSOM', 'THORN', 'HYDRA', 'MONSOON', 'WULF', 'FROST', 'BASELINE', 'SCRAPHEAP', 'REVENANT', 'BLACK', 'BRUISER', 'TYPHON'];
+    const order: RigId[] = [...RIG_ORDER, 'DEATHBLOSSOM', 'THORN', 'HYDRA', 'MONSOON', 'WULF', 'FROST', 'BASELINE', 'SCRAPHEAP', 'REVENANT', 'BLACK', 'BRUISER', 'TYPHON', 'MASTODON'];
     return order.filter((id) => isRigListed(this.playerProfile, id));
   }
 
@@ -1786,18 +1790,18 @@ export class GameEngine {
 
   /** Runtime entitlement mirror only; saveProfile deliberately strips this field. */
   private setPaidRigBundleOwned(owned: boolean) {
-    const equippedPaidRig = this.playerProfile.equippedRig === 'SARGE' || this.playerProfile.equippedRig === 'MASTODON';
+    const equippedPaidRig = this.playerProfile.equippedRig === 'SARGE'; // MASTODON is supporter-code, not bundle
     const ownershipChanged = this.playerProfile.paidRigBundleOwned !== owned;
     if (!ownershipChanged && (owned || !equippedPaidRig)) return;
     this.playerProfile = { ...this.playerProfile, paidRigBundleOwned: owned };
     if (!owned && equippedPaidRig && !isPlaytestRigUnlockEnabled()) {
       this.playerProfile = setRig(this.playerProfile, null);
       saveProfile(this.playerProfile);
-      if (this.rigSelectId === 'SARGE' || this.rigSelectId === 'MASTODON') this.rigSelectId = null;
+      if (this.rigSelectId === 'SARGE') this.rigSelectId = null;
     }
     this.refreshRigMods();
     if (ownershipChanged) {
-      this.addKillNotification(owned ? 'SARGE + MASTODON BUNDLE RESTORED' : 'PAID TANK BUNDLE NOT OWNED', owned ? '#FFB703' : '#AAB2BB');
+      this.addKillNotification(owned ? 'SARGE BUNDLE RESTORED' : 'PAID TANK BUNDLE NOT OWNED', owned ? '#FFB703' : '#AAB2BB');
     }
   }
 
@@ -1815,7 +1819,7 @@ export class GameEngine {
   private async restoreSargeMastodonBundle() {
     try {
       const owned = await googlePlayBundlePurchase.restorePurchases();
-      this.addKillNotification(owned ? 'SARGE + MASTODON RESTORED' : 'NO BUNDLE PURCHASE FOUND', owned ? '#FFB703' : '#AAB2BB');
+      this.addKillNotification(owned ? 'SARGE RESTORED' : 'NO BUNDLE PURCHASE FOUND', owned ? '#FFB703' : '#AAB2BB');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Google Play restore unavailable.';
       this.addKillNotification(message.slice(0, 64).toUpperCase(), '#FF6B57');
@@ -1844,13 +1848,26 @@ export class GameEngine {
     saveProfile(this.playerProfile);
   }
 
-  /** Hidden main-menu toolbar code (React overlay). "basil" (any case) → SIR ROBOTKILLER + BRUISER
-   *  (both RIG_UNLOCKS entries key off the basilCode stat). */
+  /** Hidden code box (React overlay, main menu + rig selection). "dickhead"
+   *  (Hamish, 25 Dec 2026) or legacy "basil" (any case) → SIR ROBOTKILLER +
+   *  BRUISER unlock on the profile (basilCode stat); both are hiddenRig, so
+   *  neither appears in rig selection at all until unlocked. */
   public submitHiddenCode(code: string): boolean {
-    if (String(code || '').trim().toLowerCase() !== 'basil') return false;
-    this.bumpRigStat('basilCode', 1, 'max');
-    this.blackUnlockFlash = 1.6;
-    return true;
+    const c = String(code || '').trim().toLowerCase();
+    if (c === 'dickhead' || c === 'basil') {
+      this.bumpRigStat('basilCode', 1, 'max');
+      this.blackUnlockFlash = 1.6;
+      return true;
+    }
+    // Supporter reward: code delivered to Ko-fi supporters (shop/thank-you).
+    // Honour system — the code ships in the client, so treat the rig as a
+    // distinct kit, so keep it balanced; code can leak/share.
+    if (c === 'mastodon-91c997') {
+      this.bumpRigStat('supporterCode', 1, 'max');
+      this.blackUnlockFlash = 1.6;
+      return true;
+    }
+    return false;
   }
 
   private rigSelectLayout() {
@@ -1927,8 +1944,11 @@ export class GameEngine {
         this.audio.playWeaponSwap();
       } else if (inRect(layout.confirm)) {
         const focusedId = order[this.rigFocusIndex];
-        if ((focusedId === 'SARGE' || focusedId === 'MASTODON') && this.isRigLocked(focusedId)) {
+        if (focusedId === 'SARGE' && this.isRigLocked(focusedId)) {
           void this.purchaseSargeMastodonBundle();
+        } else if (focusedId === 'MASTODON' && this.isRigLocked(focusedId)) {
+          const req = rigRequirementText(this.playerProfile, focusedId);
+          if (req) this.showRigUnlockNotice(`LOCKED — ${req}`, '#ff5a3c');
         } else {
           if ((focusedId === 'SARGE' || focusedId === 'MASTODON') && !this.rigSelectId) {
             this.rigSelectId = focusedId;
@@ -7109,6 +7129,7 @@ export class GameEngine {
       if (p.mastodonStampedeActive) this.mastodonStampedeRam(dashPrevX, dashPrevY);
 
       this.spawnParticlesAt(p.x, p.y, p.isPinballStrike ? 'METEOR_TRAIL' : (p.isRampage ? 'RAMPAGE_TRAIL' : 'DASH_TRAIL'));
+      if (p.mastodonStampedeActive) { this.spawnParticlesAt(p.x - p.dashDirX * p.radius, p.y - p.dashDirY * p.radius, 'DASH_BURST'); this.spawnMuzzleLight(p.x, p.y, 70, 0.08, [255, 196, 0]); }
       if (p.isPinballStrike) this.checkMeteorImpact();
       this.checkDevourDuringDash();
       if (!p.isPinballStrike) this.checkDeflectDuringDash(); // Meteor bypasses deflection — unstoppable force
@@ -7637,8 +7658,11 @@ export class GameEngine {
             this.audio.playDash();
             this.audio.playJawsDash();
             if (stampede) {
+              // Stampede VFX only (stats unchanged): gold burst + light at launch.
               this.spawnParticlesAt(p.x, p.y, 'DASH_BURST');
               this.spawnParticlesAt(p.x - p.dashDirX * p.radius * 1.5, p.y - p.dashDirY * p.radius * 1.5, 'DASH_TRAIL');
+              this.spawnMuzzleLight(p.x, p.y, 120, 0.18, [255, 196, 0]);
+              this.triggerShake(6, 0.14);
               this.audio.playMastodonWarDrumsDash();
             }
             this.triggerShake(GC.SHAKE_DASH_START, 0.08);
@@ -9337,7 +9361,8 @@ export class GameEngine {
     const fireRate = rapid
       ? m.primaryFireRateHz * Math.pow(m.warDrumsMaxPrimaryFireRateHz / m.primaryFireRateHz, drumsT)
       : m.primaryFireRateHz;
-    this.mastodonPrimaryTimer = 1 / fireRate;
+    // Metronome beat: carry the timer remainder so one-two cadence never drifts.
+    this.mastodonPrimaryTimer += 1 / fireRate;
     this.mastodonBarrelSide = this.mastodonBarrelSide === 1 ? -1 : 1;
     const side = this.mastodonBarrelSide;
     const sx = p.x + Math.cos(p.angle + Math.PI / 2) * side * p.radius * 0.44 + Math.cos(p.angle) * (p.radius + 5);
@@ -9349,6 +9374,11 @@ export class GameEngine {
       hitWallIds: new Set(), isMastodonCannon: true, mastodonBarrelSide: side, maxRange: m.primaryRange, travelled: 0,
     });
     this.audio.playMastodonCannon(side, rapid);
+    // Visual beat: alternating muzzle flash + side recoil, bang-bang readable.
+    this.spawnMuzzleLight(sx, sy, rapid ? 70 : 95, 0.09, [255, 196, 0]);
+    p.recoilX = -Math.cos(p.angle) * 7 - Math.cos(p.angle + Math.PI / 2) * side * 3;
+    p.recoilY = -Math.sin(p.angle) * 7 - Math.sin(p.angle + Math.PI / 2) * side * 3;
+    this.triggerShake(rapid ? 2 : 3.5, 0.06);
   }
 
   private fireMastodonShotgun() {
@@ -9359,7 +9389,10 @@ export class GameEngine {
     const spread = m.secondarySpreadDeg * Math.PI / 180;
     const pelletCount = m.secondaryPellets;
     for (let i = 0; i < pelletCount; i++) {
-      const a = p.angle + (Math.random() - 0.5) * spread;
+      // Centre-weighted (triangular) spread: full massive cone at the edges for
+      // swarms, dense core so point-blank still deletes — feels better than the
+      // uniform Buckshot cone, not just wider.
+      const a = p.angle + ((Math.random() + Math.random()) / 2 - 0.5) * spread;
       this.bullets.push({
         id: this.nextId(), x: p.x + Math.cos(p.angle) * p.radius, y: p.y + Math.sin(p.angle) * p.radius,
         vx: Math.cos(a) * 820, vy: Math.sin(a) * 820, radius: 6.5,
@@ -9369,8 +9402,14 @@ export class GameEngine {
       });
     }
     this.audio.playMastodonShotgun();
-    this.triggerShake(11, 0.16);
+    // Massive-cone identity VFX: gold muzzle flash, blast wedge, heavy shake + hitstop.
+    this.triggerShake(16, 0.22);
+    this.fireHitstop(0.05);
+    this.spawnMuzzleLight(p.x + Math.cos(p.angle) * (p.radius + 14), p.y + Math.sin(p.angle) * (p.radius + 14), 150, 0.16, [255, 196, 0]);
+    this.hellstormCones.push({ x: p.x + Math.cos(p.angle) * (p.radius + 10), y: p.y + Math.sin(p.angle) * (p.radius + 10), angle: p.angle, spread: spread * 1.15, timer: 0.18, maxTimer: 0.18 });
+    p.recoilX = -Math.cos(p.angle) * 26; p.recoilY = -Math.sin(p.angle) * 26;
     this.spawnDirectionalParticles(p.x + Math.cos(p.angle) * p.radius, p.y + Math.sin(p.angle) * p.radius, p.angle, spread, 'HELLSTORM_BLAST');
+    this.spawnDirectionalParticles(p.x + Math.cos(p.angle) * p.radius, p.y + Math.sin(p.angle) * p.radius, p.angle, spread * 0.6, 'DASH_BURST');
   }
 
   private mastodonStampedeRam(prevX: number, prevY: number) {
@@ -9385,8 +9424,10 @@ export class GameEngine {
       this.applyEnemyDamage(e, dmg);
       e.hitFlashTimer = GC.HIT_FLASH_DURATION;
       this.spawnParticlesAt(e.x, e.y, 'DASH_IMPACT');
+      this.spawnParticlesAt(e.x, e.y, 'DASH_BURST');
+      this.spawnMuzzleLight(e.x, e.y, 90, 0.14, [255, 196, 0]);
       this.spawnDamageNumber(e.x, e.y - e.radius, Math.round(dmg), false, false);
-      this.triggerShake(8, 0.12);
+      this.triggerShake(10, 0.16);
       this.audio.playEnemyHit();
       if (e.alive && e.hp <= 0) this.creditEnemyKill(e);
     }

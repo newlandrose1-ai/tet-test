@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { GadgetType, PowerWeaponType, sigilTier } from './types';
 import { SIGIL_DEFS } from './asset-config';
-import { isRigUnlocked, isRigListed } from './rig-unlocks';
+import { isRigUnlocked, isRigListed, evaluateRigUnlocks } from './rig-unlocks';
 import {
   claimRunFinalization,
   operatorProgressFromPlaytime,
@@ -255,25 +255,39 @@ test('Avarice mastery remains tied to Pit-only score', () => {
   assert.equal(avarice.boon.key, 'scoreMult');
 });
 
-test('Sarge and Mastodon are disabled even with the playtest override or bundle ownership', () => {
+test('Sarge stays disabled; Mastodon is the supporter-code rig', () => {
   const previous = process.env.NEXT_PUBLIC_PLAYTEST_UNLOCK_PAID_RIGS;
   delete process.env.NEXT_PUBLIC_PLAYTEST_UNLOCK_PAID_RIGS;
   try {
     const profile = loadProfile();
     profile.paidRigBundleOwned = false;
     assert.equal(isRigUnlocked(profile, 'SARGE'), false);
+    // Mastodon: listed locked until the supporter code stat lands.
+    assert.equal(isRigListed(profile, 'MASTODON'), true);
     assert.equal(isRigUnlocked(profile, 'MASTODON'), false);
+    profile.rigStats = { ...(profile.rigStats || {}), supporterCode: 1 };
+    evaluateRigUnlocks(profile);
+    assert.equal(isRigUnlocked(profile, 'MASTODON'), true);
+    assert.equal(setRig(profile, 'MASTODON').equippedRig, 'MASTODON');
 
-    // Neither the playtest override nor owning the bundle re-enables a disabled rig,
-    // and disabled rigs are not listed or equippable.
+    // SIR ROBOTKILLER (BLACK): completely secret — not listed in rig select
+    // at all (not even locked) until the code stat unlocks it on the profile.
+    profile.unlockedRigs = (profile.unlockedRigs || []).filter((id) => id !== 'BLACK');
+    profile.rigStats = { ...(profile.rigStats || {}), basilCode: 0 };
+    assert.equal(isRigListed(profile, 'BLACK'), false);
+    assert.equal(isRigUnlocked(profile, 'BLACK'), false);
+    profile.rigStats = { ...(profile.rigStats || {}), basilCode: 1 };
+    evaluateRigUnlocks(profile);
+    assert.equal(isRigUnlocked(profile, 'BLACK'), true);
+    assert.equal(isRigListed(profile, 'BLACK'), true);
+    assert.equal(setRig(profile, 'BLACK').equippedRig, 'BLACK');
+
+    // Neither the playtest override nor owning the bundle re-enables Sarge.
     process.env.NEXT_PUBLIC_PLAYTEST_UNLOCK_PAID_RIGS = 'true';
     profile.paidRigBundleOwned = true;
     assert.equal(isRigUnlocked(profile, 'SARGE'), false);
-    assert.equal(isRigUnlocked(profile, 'MASTODON'), false);
     assert.equal(isRigListed(profile, 'SARGE'), false);
-    assert.equal(isRigListed(profile, 'MASTODON'), false);
     assert.equal(setRig(profile, 'SARGE').equippedRig, profile.equippedRig);
-    assert.equal(setRig(profile, 'MASTODON').equippedRig, profile.equippedRig);
   } finally {
     if (previous === undefined) delete process.env.NEXT_PUBLIC_PLAYTEST_UNLOCK_PAID_RIGS;
     else process.env.NEXT_PUBLIC_PLAYTEST_UNLOCK_PAID_RIGS = previous;

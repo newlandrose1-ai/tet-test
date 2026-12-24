@@ -1335,11 +1335,11 @@ export class AudioManager {
   playMastodonCannon(side: -1 | 1, rapid: boolean) {
     if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;
-    const root = side < 0 ? 74 : 86;
+    const root = side < 0 ? 68 : 92; // one-two: low left, higher right
     this.heavyReport(t, {
       bodyHz: root, bodyDur: rapid ? 0.12 : 0.17, bodyVol: rapid ? 0.3 : 0.4,
       crackHz: 1450, crackVol: rapid ? 0.2 : 0.27,
-      resonanceHz: (side < 0 ? 190 : 230) + Math.random() * 28, resonanceDur: 0.09, resonanceVol: 0.04,
+      resonanceHz: (side < 0 ? 170 : 260) + Math.random() * 28, resonanceDur: 0.09, resonanceVol: 0.04,
       tailHz: 650, tailDur: rapid ? 0.35 : 0.5, tailVol: rapid ? 0.1 : 0.13,
     });
   }

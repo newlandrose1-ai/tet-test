@@ -109,7 +109,7 @@ function defaultProfile(): PlayerProfile {
 export const RIG_STAT_KEYS: readonly string[] = [
   'totalKills', 'primaryKills', 'secondaryKills', 'dashKills', 'combatDeaths', 'pitBestScore',
   'pitBossDefeated', 'skirmishBestTier', 'blackHoleDeaths', 'maxTeethWin',
-  'molochDefeated', 'basilCode',
+  'molochDefeated', 'basilCode', 'supporterCode',
 ];
 export function defaultRigStats(): Record<string, number> {
   const s: Record<string, number> = {};
