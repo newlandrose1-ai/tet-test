@@ -1862,7 +1862,7 @@ export class GameEngine {
     // Supporter reward: code delivered to Ko-fi supporters (shop/thank-you).
     // Honour system — the code ships in the client, so treat the rig as a
     // distinct kit, so keep it balanced; code can leak/share.
-    if (c === 'mastodon-91c997') {
+    if (c === 'mastodon-91c997' || c === 'stampede') {
       this.bumpRigStat('supporterCode', 1, 'max');
       this.blackUnlockFlash = 1.6;
       return true;
