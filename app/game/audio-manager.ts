@@ -3,6 +3,8 @@
 // Procedural audio using Web Audio API
 // =====================================================
 
+import { SFX_SAMPLE_BASE64 } from './sfx-samples';
+
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -130,13 +132,33 @@ export class AudioManager {
     jawsClamp: 'audio/jaws-clamp.mp3',
     jawsConsume: 'audio/jaws-consume.mp3',
     jawSlam: 'audio/jaw-slam.mp3',
+    cannon1: 'embedded:cannon1',
+    cannon2: 'embedded:cannon2',
+    cannon3: 'embedded:cannon3',
+    cannon4: 'embedded:cannon4',
+    shotgun1: 'embedded:shotgun1',
+    shotgun2: 'embedded:shotgun2',
+    shotgun3: 'embedded:shotgun3',
+    hitMarker1: 'embedded:hitMarker1',
+    hitMarker2: 'embedded:hitMarker2',
+    hitMarker3: 'embedded:hitMarker3',
   };
+  private static readonly CANNON_SAMPLES = ['cannon1', 'cannon2', 'cannon3', 'cannon4'];
+  private static readonly SHOTGUN_SAMPLES = ['shotgun1', 'shotgun2', 'shotgun3'];
+  private _lastCannonSample = -1;
+  private _lastShotgunSample = -1;
+  private static readonly HIT_MARKER_SAMPLES = ['hitMarker1', 'hitMarker2', 'hitMarker3'];
+  private _lastHitMarkerSample = -1;
+  private _lastHitMarkerAt = 0;
   // Max simultaneous voices per sample — prevents runaway layering during multikills
   private static readonly SAMPLE_MAX_VOICES: Record<string, number> = {
     jawsDash: 3,
     jawsClamp: 4,
     jawsConsume: 4,
     jawSlam: 2,
+    cannon1: 3, cannon2: 3, cannon3: 3, cannon4: 3,
+    shotgun1: 3, shotgun2: 3, shotgun3: 3,
+    hitMarker1: 2, hitMarker2: 2, hitMarker3: 2,
   };
   private static readonly SAMPLE_MIN_GAP = 0.04; // s — min spacing between identical one-shots
 
@@ -480,9 +502,17 @@ export class AudioManager {
     const entries = Object.entries(AudioManager.SAMPLE_PATHS);
     await Promise.all(entries.map(async ([key, path]) => {
       try {
-        const res = await fetch(path);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const arr = await res.arrayBuffer();
+        let arr: ArrayBuffer;
+        if (path.startsWith('embedded:')) {
+          const bin = atob(SFX_SAMPLE_BASE64[path.slice(9)]);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          arr = bytes.buffer;
+        } else {
+          const res = await fetch(path);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          arr = await res.arrayBuffer();
+        }
         const buf = await this.ctx!.decodeAudioData(arr);
         this.sampleBuffers.set(key, buf);
       } catch (err) {
@@ -500,18 +530,18 @@ export class AudioManager {
     key: string,
     opts: { volume?: number; rateJitter?: number; rate?: number } = {}
   ) {
-    if (!this.ctx || !this.sfxGain || this.muted) return;
+    if (!this.ctx || !this.sfxGain || this.muted) return false;
     const buf = this.sampleBuffers.get(key);
-    if (!buf) return; // not yet decoded / failed — silently skip
+    if (!buf) return false; // not yet decoded / failed — caller falls back
 
     const now = this.ctx.currentTime;
     // Min-gap guard
     const last = this.sampleLastPlay.get(key) ?? -1;
-    if (now - last < AudioManager.SAMPLE_MIN_GAP) return;
+    if (now - last < AudioManager.SAMPLE_MIN_GAP) return false;
     // Polyphony cap
     const active = this.sampleActive.get(key) ?? 0;
     const maxVoices = AudioManager.SAMPLE_MAX_VOICES[key] ?? 4;
-    if (active >= maxVoices) return;
+    if (active >= maxVoices) return false;
 
     this.sampleLastPlay.set(key, now);
     this.sampleActive.set(key, active + 1);
@@ -530,6 +560,7 @@ export class AudioManager {
       try { src.disconnect(); g.disconnect(); } catch { /* already gone */ }
     };
     src.start();
+    return true;
   }
 
   // ===== External jaw SFX hooks (mapped to combat events) =====
@@ -1229,10 +1260,32 @@ export class AudioManager {
     this.haptic([20, 30, 20]);
   }
 
+  /** Pick a sample variant, never repeating the previous one. */
+  private pickVariant(keys: string[], last: number): number {
+    if (keys.length < 2 || last < 0) return Math.floor(Math.random() * keys.length);
+    let i = Math.floor(Math.random() * (keys.length - 1));
+    if (i >= last) i += 1;
+    return i;
+  }
+
+  /** Projectile hit on enemy: quiet tick, cycles variants, rate-gated. */
+  playHitMarker() {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (now - this._lastHitMarkerAt < 0.05) return;
+    this._lastHitMarkerAt = now;
+    const i = this.pickVariant(AudioManager.HIT_MARKER_SAMPLES, this._lastHitMarkerSample);
+    this._lastHitMarkerSample = i;
+    this.playSample(AudioManager.HIT_MARKER_SAMPLES[i], { volume: 0.32 });
+  }
+
   playShoot(weapon: string) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     if (weapon === 'MALICE') {
+      const ci = this.pickVariant(AudioManager.CANNON_SAMPLES, this._lastCannonSample);
+      this._lastCannonSample = ci;
+      if (this.playSample(AudioManager.CANNON_SAMPLES[ci], { volume: 0.9 })) { this.haptic(22); return; }
       // MALICE — main-gun report: pressure crack, low hull body, steel plate
       // resonance, and a dark room tail. No square/saw voice or pitch sweep.
       this.heavyReport(t, {
@@ -1245,6 +1298,9 @@ export class AudioManager {
       this.clang(t + 0.34, 1650 + Math.random() * 180, 0.12, 0.018);
       this.haptic(22);
     } else {
+      const si = this.pickVariant(AudioManager.SHOTGUN_SAMPLES, this._lastShotgunSample);
+      this._lastShotgunSample = si;
+      if (this.playSample(AudioManager.SHOTGUN_SAMPLES[si], { volume: 0.9 })) { this.haptic(26); return; }
       // HELLSTORM — hull shotgun: broad pressure, pellet scatter, receiver
       // resonance, and a dark report tail. No square/saw voice or pitch sweep.
       this.heavyReport(t, {

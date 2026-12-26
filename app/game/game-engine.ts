@@ -20018,6 +20018,7 @@ export class GameEngine {
 
           const hpBeforeHit = e.hp;
           this.applyEnemyDamage(e, dealt, b.powerWeaponType ?? null);
+          this.audio.playHitMarker();
           // SLICE L1 — read-only: armour/shield swallowed most of the round = deflect.
           const deflected = e.hp > 0 && dealt > 0 && (hpBeforeHit - e.hp) < dealt * 0.5;
           this.hellforgeCharge(GC.VOLLEY_CHARGE_PER_HIT);
